@@ -13,9 +13,19 @@ USER_ID=$(id -u)
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/${USER_ID}}
 echo "Using XDG_RUNTIME_DIR: $XDG_RUNTIME_DIR"
 
-# Create runtime directory if it doesn't exist
-mkdir -p "$XDG_RUNTIME_DIR"
-chmod 700 "$XDG_RUNTIME_DIR"
+# These daemons belong to this container. An unclean stop can leave their
+# runtime files behind even though Docker has killed the original processes.
+pulse_runtime_dir=${PULSE_RUNTIME_PATH:-"$XDG_RUNTIME_DIR/pulse"}
+if ! mkdir -p "$XDG_RUNTIME_DIR" || ! chmod 700 "$XDG_RUNTIME_DIR" ||
+   ! rm -f -- "$pulse_runtime_dir/pid" "$pulse_runtime_dir/native"; then
+    echo "ERROR: Cannot prepare PulseAudio runtime directory ($pulse_runtime_dir) for worker startup." >&2
+    exit 1
+fi
+
+if ! rm -f -- /tmp/.X99-lock /tmp/.X11-unix/X99; then
+    echo "ERROR: Cannot clear stale Xvfb files for $DISPLAY (/tmp/.X99-lock and /tmp/.X11-unix/X99)." >&2
+    exit 1
+fi
 
 wait_for_pulseaudio() {
     for _ in {1..25}; do
@@ -27,49 +37,20 @@ wait_for_pulseaudio() {
     return 1
 }
 
-# Kill any existing PulseAudio processes
-pulseaudio --kill 2>/dev/null || true
-for _ in {1..10}; do
-    if ! pgrep -x "pulseaudio" >/dev/null; then
-        break
-    fi
-    sleep 0.1
-done
-
-# Start PulseAudio in user mode (simpler and more reliable)
-pulseaudio -D --exit-idle-time=-1 --log-level=info 2>&1
-
-# Verify PulseAudio is running
-if wait_for_pulseaudio && pgrep -x "pulseaudio" > /dev/null; then
-    echo "✓ PulseAudio is running (PID: $(pgrep -x pulseaudio))"
-
-    # Load null sink module (virtual audio output device)
-    SINK_ID=$(pactl load-module module-null-sink sink_name=virtual_output sink_properties=device.description="Virtual_Output" 2>&1)
-    echo "✓ Loaded null sink module (ID: $SINK_ID)"
-
-    # Set as default sink (Teams will play audio here)
-    pactl set-default-sink virtual_output 2>&1
-    echo "✓ Set virtual_output as default sink"
-
-    # List available sinks and sources
-    echo "=== Available PulseAudio sinks ==="
-    pactl list sinks short
-    echo "=== Available PulseAudio sources (monitors) ==="
-    pactl list sources short
-
-    # Show defaults
-    echo "=== Defaults ==="
-    pactl info | grep "Default Sink"
-
-    # Verify monitor source exists for ffmpeg
-    if pactl list sources short | grep -q "virtual_output.monitor"; then
-        echo "✓ Monitor source virtual_output.monitor is available for ffmpeg"
-    else
-        echo "✗ WARNING: Monitor source not found!"
-    fi
-else
-    echo "✗ ERROR: PulseAudio failed to start"
-    ps aux | grep pulse
+# Start PulseAudio in user mode.
+if ! pulseaudio -D --exit-idle-time=-1 --log-level=info || ! wait_for_pulseaudio; then
+    echo "ERROR: PulseAudio failed to start or accept connections for UID $USER_ID (runtime directory: $pulse_runtime_dir)." >&2
+    exit 1
 fi
 
-xvfb-run --server-num=99 --server-args='-screen 0 1280x800x24' npm run start:worker
+echo "✓ PulseAudio is running"
+
+# Teams plays audio to the null sink, and ffmpeg records its monitor source.
+if ! pactl load-module module-null-sink sink_name=virtual_output sink_properties=device.description=Virtual_Output ||
+   ! pactl set-default-sink virtual_output; then
+    echo "ERROR: PulseAudio could not configure the virtual_output sink for worker audio capture." >&2
+    exit 1
+fi
+
+echo "Starting Xvfb on $DISPLAY for the worker"
+xvfb-run --error-file=/dev/stderr --server-num=99 --server-args='-screen 0 1280x800x24' npm run start:worker
