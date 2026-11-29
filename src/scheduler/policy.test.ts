@@ -185,6 +185,20 @@ test('only confirmed removal permits another execution; missing pending payload 
   assert.deepEqual(plan(groups(), [record], new Set([record.serializedPayload]), now, 60), []);
 });
 
+test('a failed recurring occurrence becomes due at the new T-120s only after its start moves', () => {
+  const recurring = { originalStartTime: { dateTime: iso(120) } };
+  const original = groups(state([event('a', 120, 600, recurring)]));
+  const failed = dispatch(original[0], {
+    state: 'failed', outcome: { status: 'failed', timestamp: iso(140) },
+  });
+  const moved = groups(state([event('a', 300, 780, recurring)]));
+  assert.deepEqual(moved[0].memberKeys, original[0].memberKeys);
+  assert.deepEqual(plan(original, [failed], new Set(), now + 150_000, 120), []);
+  assert.ok(plan(moved, [failed], new Set(), now + 179_999, 120).every(action => action.type !== 'enqueue'));
+  const due = plan(moved, [failed], new Set(), now + 180_000, 120).filter(action => action.type === 'enqueue');
+  assert.deepEqual(due, [{ type: 'enqueue', group: moved[0] }]);
+});
+
 test('claimed edits annotate input and decision changes without another join', () => {
   const record = dispatch(groups()[0], { state: 'picked_up' });
   const result = plan(groups(state([event('a', 30, 3600, { status: 'cancelled' })])), [record], new Set(), now, 60);

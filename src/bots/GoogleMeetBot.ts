@@ -2,12 +2,13 @@ import { configureBotCameraControls, installBotCamera } from '../lib/botCamera';
 import { JoinParams } from './AbstractMeetBot';
 import { BotStatus, WaitPromise } from '../types';
 import config from '../config';
-import { RecordingUploadFailedError, UnsupportedMeetingError, WaitingAtLobbyRetryError } from '../error';
+import { GoogleMeetJoinBlockedError, RecordingUploadFailedError, UnsupportedMeetingError, WaitingAtLobbyRetryError } from '../error';
 import { patchBotStatus } from '../services/botService';
 import { handleUnsupportedMeetingError, handleWaitingAtLobbyError, MeetBotBase } from './MeetBotBase';
 import { v4 } from 'uuid';
 import { IUploader } from '../middleware/disk-uploader';
 import { Logger } from 'winston';
+import type { Locator } from 'playwright';
 import { browserLogCaptureCallback } from '../util/logger';
 import { getWaitingPromise } from '../lib/promise';
 import { retryActionWithWait } from '../util/resilience';
@@ -94,8 +95,37 @@ export class GoogleMeetBot extends MeetBotBase {
     this.page = await createBrowserContext(url, this._correlationId, 'google');
     await installBotCamera(this.page, { thumbnailId, bearerToken, authBaseUrlV2: config.authBaseUrlV2 });
 
+    const readBodyText = () => this.page.locator('body').innerText({ timeout: 1000 }).catch(() => '');
+    const logJoinFailure = async (message: string, details: Record<string, unknown> = {}, bodyText?: string) => {
+      const currentUrl = this.page.url();
+      this._logger.error(message, { userId, teamId, ...details, url: currentUrl, bodyText: (bodyText ?? await readBodyText()).slice(0, 300) });
+    };
+    const saveDebugScreenshot = async (fileName: string) => {
+      try {
+        const image = await this.page.screenshot({ type: 'png', fullPage: true, timeout: 2000 });
+        await uploadDebugImage(image, fileName, userId, this._logger, botId);
+      } catch (error) {
+        this._logger.warn('Unable to save Google Meet debug screenshot', { fileName, error });
+      }
+    };
+    const blockedMessage = this.page.getByText(/^You can['’]t join this video call[.!]?$/i).first();
+    const reportBlockedJoin = async (stage: 'pre-join' | 'lobby') => {
+      const error = new GoogleMeetJoinBlockedError(stage);
+      await logJoinFailure(error.message);
+      await saveDebugScreenshot(`google-meet-blocked-${stage}`);
+      return error;
+    };
+    const navigateToMeeting = async () => {
+      try {
+        await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+      } catch (error) {
+        await logJoinFailure('Could not open the Google Meet pre-join page', { error });
+        throw error;
+      }
+    };
+
     this._logger.info('Navigating to Google Meet URL...');
-    await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+    await navigateToMeeting();
 
     const nameInputSelector = 'input[type="text"]:visible';
     const joinButton = this.page.locator('button:visible').filter({
@@ -120,23 +150,32 @@ export class GoogleMeetBot extends MeetBotBase {
 
     // Anonymous guests may first have to choose between guest and sign-in before the name field appears.
     const continueAsGuestButton = this.page.getByRole('button', { name: /^Continue as guest$/i }).first();
+    const waitForPreJoinControl = async (control: Locator) => {
+      await control.or(blockedMessage).and(this.page.locator(':visible')).first().waitFor({ state: 'visible', timeout: 15000 });
+      if (await blockedMessage.isVisible()) throw await reportBlockedJoin('pre-join');
+    };
     const waitForPreJoinReady = async () => {
       await clickContinueWithoutDevicesIfPresent();
       // Signed-in profiles show a join button without an editable guest name.
-      await this.page.locator(nameInputSelector).or(joinButton).or(continueAsGuestButton).first().waitFor({ state: 'visible', timeout: 15000 });
+      await waitForPreJoinControl(this.page.locator(nameInputSelector).or(joinButton).or(continueAsGuestButton));
       if (await continueAsGuestButton.isVisible()) {
         this._logger.info('Clicking Continue as guest...');
         await humanClick(continueAsGuestButton);
-        await this.page.locator(nameInputSelector).first().waitFor({ state: 'visible', timeout: 15000 });
+        await waitForPreJoinControl(this.page.locator(nameInputSelector));
       }
       await clickContinueWithoutDevicesIfPresent();
     };
 
-    try {
-      await waitForPreJoinReady();
-    } catch (dismissError) {
-      this._logger.info('Continue without microphone and camera button is probably missing!...');
-    }
+    const shouldRetryPreJoin = (error: unknown) => !(error instanceof GoogleMeetJoinBlockedError);
+    const tryWaitForPreJoin = async () => {
+      try {
+        await waitForPreJoinReady();
+      } catch (error) {
+        if (!shouldRetryPreJoin(error)) throw error;
+        await logJoinFailure('Could not find the Google Meet pre-join controls', { error });
+      }
+    };
+    await tryWaitForPreJoin();
 
     const verifyItIsOnGoogleMeetPage = async (): Promise<'SIGN_IN_PAGE' | 'GOOGLE_MEET_PAGE' | 'UNSUPPORTED_PAGE' | null> => {
       try {
@@ -168,7 +207,7 @@ export class GoogleMeetBot extends MeetBotBase {
 
     const googleMeetPageStatus = await verifyItIsOnGoogleMeetPage();
     if (googleMeetPageStatus === 'SIGN_IN_PAGE') {
-      this._logger.info('Exiting now as meeting requires sign in...', { googleMeetPageStatus, userId, teamId });
+      await logJoinFailure('Google Meet requires sign in', { googleMeetPageStatus });
       throw new UnsupportedMeetingError('Meeting requires sign in', googleMeetPageStatus);
     }
 
@@ -198,13 +237,8 @@ export class GoogleMeetBot extends MeetBotBase {
             teamId
           });
 
-          await this.page.goto(url, { waitUntil: 'domcontentloaded' });
-
-          try {
-            await waitForPreJoinReady();
-          } catch (dismissError) {
-            this._logger.info('Continue without microphone and camera button is probably missing during retry!...');
-          }
+          await navigateToMeeting();
+          await tryWaitForPreJoin();
         }
 
         this._logger.info('Waiting for Google Meet pre-join controls...', {
@@ -217,9 +251,8 @@ export class GoogleMeetBot extends MeetBotBase {
           this._logger,
           3,
           15000,
-          async () => {
-            await uploadDebugImage(await this.page.screenshot({ type: 'png', fullPage: true }), 'text-input-field-wait', userId, this._logger, botId);
-          }
+          () => saveDebugScreenshot('text-input-field-wait'),
+          shouldRetryPreJoin
         );
 
         if (thumbnailId) await configureBotCameraControls(this.page, 'google', this._logger);
@@ -234,6 +267,7 @@ export class GoogleMeetBot extends MeetBotBase {
         await retryActionWithWait(
           'Clicking the Google Meet join button',
           async () => {
+            if (await blockedMessage.isVisible()) throw await reportBlockedJoin('pre-join');
             const signInTip = this.page.getByText('Sign in with your Google account', { exact: true });
             const dismissTip = this.page.getByRole('button', { name: 'Got it', exact: true });
             if (await signInTip.isVisible() && await dismissTip.count() === 1 && await dismissTip.isVisible()) {
@@ -249,9 +283,8 @@ export class GoogleMeetBot extends MeetBotBase {
           this._logger,
           3,
           15000,
-          async () => {
-            await uploadDebugImage(await this.page.screenshot({ type: 'png', fullPage: true }), 'ask-to-join-button-click', userId, this._logger, botId);
-          }
+          () => saveDebugScreenshot('ask-to-join-button-click'),
+          shouldRetryPreJoin
         );
 
         await clickContinueWithoutDevicesIfPresent();
@@ -266,7 +299,7 @@ export class GoogleMeetBot extends MeetBotBase {
         let lobbyRequestTimedOut = false;
         let confirmingAdmission = false;
 
-        const waitAtLobbyPromise = new Promise<boolean>((resolveWaiting) => {
+        const waitAtLobbyPromise = new Promise<boolean>((resolveWaiting, rejectWaiting) => {
           waitTimeout = setTimeout(() => {
             clearInterval(waitInterval);
             resolveWaiting(false);
@@ -274,12 +307,19 @@ export class GoogleMeetBot extends MeetBotBase {
 
           waitInterval = setInterval(async () => {
             try {
+              if (confirmingAdmission) return;
+              if (await blockedMessage.isVisible()) {
+                clearInterval(waitInterval);
+                clearTimeout(waitTimeout);
+                rejectWaiting(await reportBlockedJoin('lobby'));
+                return;
+              }
+
               // Meet can require a second confirmation after host admission when
               // Gemini takes notes. The lobby remains visible behind that dialog.
               const joinConfirmation = this.page.getByRole('dialog').getByRole('button', {
                 name: /^(Join now|Jetzt teilnehmen)$/i,
               }).first();
-              if (confirmingAdmission) return;
               if (await joinConfirmation.isVisible()) {
                 // The cursor path can outlast the 2s poll; overlapping moves would garble it.
                 confirmingAdmission = true;
@@ -295,25 +335,10 @@ export class GoogleMeetBot extends MeetBotBase {
               const currentUrl = this.page.url();
               if (!currentUrl.includes('meet.google.com')) {
                 redirectedFromMeetUrl = currentUrl;
-                redirectedFromMeetBodyText = await this.page.evaluate(() => document.body.innerText).catch(() => '');
-                this._logger.error('Google Meet Bot was redirected away from the meeting while waiting for admission...', {
-                  currentUrl,
-                  bodyText: redirectedFromMeetBodyText,
-                  userId,
-                  teamId,
-                  joinRequestAttempt,
-                  maxJoinRequestAttempts
-                });
-
                 clearInterval(waitInterval);
                 clearTimeout(waitTimeout);
-
-                try {
-                  await uploadDebugImage(await this.page.screenshot({ type: 'png', fullPage: true }), 'google-meet-redirected-away', userId, this._logger, botId);
-                } catch (debugImageError) {
-                  this._logger.warn('Unable to upload Google Meet redirect debug image...', { error: debugImageError });
-                }
-
+                redirectedFromMeetBodyText = await readBodyText();
+                await saveDebugScreenshot('google-meet-redirected-away');
                 resolveWaiting(false);
                 return;
               }
@@ -488,19 +513,18 @@ export class GoogleMeetBot extends MeetBotBase {
       }
 
       if (!waitingAtLobbySuccess) {
-        const bodyText = redirectedFromMeetBodyText ?? await this.page.evaluate(() => document.body.innerText);
+        const bodyText = redirectedFromMeetBodyText ?? await readBodyText();
 
         const userDenied = (bodyText || '')?.includes(GOOGLE_REQUEST_DENIED);
 
-        this._logger.error('Cant finish wait at the lobby check', {
+        await logJoinFailure('Google Meet admission failed', {
           userDenied,
-          waitingAtLobbySuccess,
           redirectedFromMeetUrl,
           lobbyRequestTimedOut,
           joinRequestAttempt,
           maxJoinRequestAttempts,
-          bodyText
-        });
+        }, bodyText);
+        if (!redirectedFromMeetUrl) await saveDebugScreenshot('google-meet-lobby-failure');
 
         const shouldRetryJoinRequest = !userDenied &&
           joinRequestAttempt < maxJoinRequestAttempts &&
@@ -513,7 +537,7 @@ export class GoogleMeetBot extends MeetBotBase {
         const errorMessage = redirectedFromMeetUrl ?
           `Google Meet bot was redirected away from the meeting while waiting for admission: ${redirectedFromMeetUrl}` :
           'Google Meet bot could not enter the meeting...';
-        throw new WaitingAtLobbyRetryError(errorMessage, bodyText ?? '', false, 0);
+        throw new WaitingAtLobbyRetryError(errorMessage, userDenied ? GOOGLE_REQUEST_DENIED : bodyText.slice(0, 300), false, 0);
       }
       }
 
@@ -521,7 +545,9 @@ export class GoogleMeetBot extends MeetBotBase {
         throw new WaitingAtLobbyRetryError('Google Meet bot could not enter the meeting...', '', false, 0);
       }
     } catch(lobbyError) {
-      this._logger.info('Closing the browser on error...', lobbyError);
+      if (!(lobbyError instanceof GoogleMeetJoinBlockedError || lobbyError instanceof WaitingAtLobbyRetryError)) {
+        await logJoinFailure('Google Meet join attempt failed', { error: lobbyError });
+      }
       if (isExternalBrowserContext(this.page.context())) {
         await this.page.close();
       } else {

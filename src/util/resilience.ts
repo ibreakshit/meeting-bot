@@ -17,6 +17,7 @@ function sleepUntil(ms: number): Promise<void> {
  * @param logger - an instance of Winston logger to maintain history of 'correlated' events
  * @param attempts - How many times to try the action.
  * @param waitMs - How long to wait between attempts (in milliseconds).
+ * @param shouldRetry - Return false to propagate an error without waiting for another attempt.
  * @returns The result of the action if successful; throws last error if all attempts fail.
  */
 export async function retryActionWithWait<T>(
@@ -25,7 +26,8 @@ export async function retryActionWithWait<T>(
   logger: Logger,
   attempts: number = 3,
   waitMs: number = 20000,
-  onError?: () => Promise<void>
+  onError?: () => Promise<void>,
+  shouldRetry?: (error: unknown) => boolean
 ): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -33,6 +35,7 @@ export async function retryActionWithWait<T>(
       const result = await action();
       return result;
     } catch (err) {
+      if (shouldRetry && !shouldRetry(err)) throw err;
       lastError = err;
       if (attempt < attempts) {
         logger.warn(`Retry ${attempt} on "${actionName}" action`);
