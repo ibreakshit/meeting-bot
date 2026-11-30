@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import config, { NODE_ENV } from '../config';
 import { Storage } from '@google-cloud/storage';
 import { Logger } from 'winston';
@@ -22,7 +24,6 @@ async function uploadImageToGCP(
   }
 }
 
-// TODO Save to local volume for development
 export const uploadDebugImage = async (
   buffer: Buffer,
   fileName: string,
@@ -32,8 +33,14 @@ export const uploadDebugImage = async (
   opts?: UploadOption
 ) => {
   try {
+    const bot = botId ?? 'bot';
+    const now = opts?.skipTimestamp ? '' : `-${new Date().toISOString()}`;
     if (NODE_ENV === 'development') {
-      // TODO add disk based file saving
+      const directory = join('debug-videos', `user-${encodeURIComponent(userId)}`, `bot-${encodeURIComponent(bot)}`);
+      const path = join(directory, `${encodeURIComponent(fileName)}${now}.png`);
+      await mkdir(directory, { recursive: true });
+      await writeFile(path, buffer);
+      logger.info('Debug image saved locally', { path });
       return;
     }
     logger.info('Begin upload Debug Image', userId);
@@ -41,8 +48,6 @@ export const uploadDebugImage = async (
       logger.error('Developer TODO: Add .env value for GCP_MISC_BUCKET', userId);
       return;
     }
-    const bot = botId ?? 'bot';
-    const now = opts?.skipTimestamp ? '' : `-${new Date().toISOString()}`;
     const qualifiedFile = `${config.miscStorageFolder}/${userId}/${bot}/${fileName}${now}.png`;
     await uploadImageToGCP(qualifiedFile, buffer, logger);
     logger.info(`Debug Image File uploaded successfully: ${fileName}`, userId);

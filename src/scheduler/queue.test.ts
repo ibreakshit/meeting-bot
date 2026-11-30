@@ -114,6 +114,35 @@ test('duplicate enqueue and lost reply replay stay idempotent after pickup and c
 
 });
 
+test('a failed occurrence releases only the moved start for one new dispatch', async () => {
+  const instance = 'recurring:fixture-occurrence';
+  const unchanged = 'recurring:unchanged-occurrence';
+  const first = record(randomUUID(), [instance, unchanged]);
+  await ledger.enqueue(first);
+  await client.lMove(config.queueName, config.workers[0].processingQueue, 'LEFT', 'RIGHT');
+  await pushResult({ ...completion(first.botId), status: 'failed', error: { message: 'Fixture admission failed' } }, true);
+  await ledger.ingestResults();
+  assert.equal((await ledger.listDispatches())[0].outcome?.status, 'failed');
+  const sameStart = {
+    ...record(randomUUID(), [instance]), scheduledStart: first.scheduledStart, scheduledEnd: first.scheduledEnd,
+  };
+  assert.equal((await ledger.enqueue(sameStart))?.botId, first.botId);
+  assert.equal((await ledger.pendingPayloads()).size, 0);
+
+  const movedStart = first.scheduledStart + 3_600_000;
+  const moved = () => ({
+    ...record(randomUUID(), [instance]), pushedAt: movedStart - 120_000, scheduledStart: movedStart, scheduledEnd: movedStart + 60_000,
+  });
+  const next = moved();
+  assert.equal((await ledger.enqueue(next))?.botId, next.botId);
+  assert.equal((await ledger.enqueue(moved()))?.botId, next.botId);
+
+  const stillBlocked = { ...sameStart, memberInstanceKeys: [unchanged, 'recurring:new-copy'] };
+  assert.equal((await ledger.enqueue(stillBlocked))?.botId, first.botId);
+  assert.equal(await client.hGet(key('instances'), instance), next.botId);
+  assert.deepEqual([...await ledger.pendingPayloads()], [next.serializedPayload]);
+});
+
 test('concurrent manual invitations deduplicate by room and release only after an authoritative outcome', async () => {
   const candidates = Array.from({ length: 12 }, () => ({ ...record(), source: 'manual' as const }));
   const invited = await Promise.all(candidates.map(candidate => ledger.enqueue(candidate)));

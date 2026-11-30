@@ -40,8 +40,10 @@ local function loadRecord(botId)
   end
   return record
 end
-local function nonblocking(record)
+local function nonblocking(record, scheduledStart)
   return record.state == 'removed' and record.removedBeforePickup == true
+    or (scheduledStart ~= nil and type(record.outcome) == 'table' and record.outcome.status == 'failed'
+      and type(record.scheduledStart) == 'number' and record.scheduledStart ~= scheduledStart)
 end
 local function saveRecord(record)
   redis.call('HSET', KEYS[2], record.botId, cjson.encode(record))
@@ -110,7 +112,7 @@ for _, member in ipairs(candidate.memberInstanceKeys) do
       return redis.error_reply('Invitation request identity belongs to another room')
     end
     owners[member] = owner
-    if not nonblocking(owner) and ownerId ~= replaces and not blocker then blocker = owner end
+    if not nonblocking(owner, candidate.scheduledStart) and ownerId ~= replaces and not blocker then blocker = owner end
   end
 end
 if blocker then
@@ -118,16 +120,19 @@ if blocker then
   -- A newly observed group member becomes protected by the existing execution.
   -- Never steal a member already owned by another blocking execution.
   local membership = {}
+  local additions = {}
   for _, member in ipairs(blocker.memberInstanceKeys) do membership[member] = true end
   for _, member in ipairs(candidate.memberInstanceKeys) do
     local owner = owners[member]
-    if not membership[member] and (not owner or nonblocking(owner)) then
+    if not membership[member] and (not owner or nonblocking(owner, candidate.scheduledStart)) then
       table.insert(blocker.memberInstanceKeys, member)
+      table.insert(additions, member)
       membership[member] = true
     end
   end
   local encoded = cjson.encode(blocker)
-  for _, member in ipairs(blocker.memberInstanceKeys) do
+  -- Other members of a failed dispatch may now belong to rescheduled jobs.
+  for _, member in ipairs(additions) do
     redis.call('HSET', KEYS[3], member, blocker.botId)
   end
   redis.call('HSET', KEYS[2], blocker.botId, encoded)

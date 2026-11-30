@@ -1,7 +1,10 @@
 import type { BotSettings, DispatchRecord, MeetingGroup, PlannerAction } from './types';
 
-export function blocksDispatch(dispatch: DispatchRecord): boolean {
-  return !(dispatch.state === 'removed' && dispatch.removedBeforePickup === true);
+export function blocksDispatch(dispatch: DispatchRecord, scheduledStart?: number): boolean {
+  const removedBeforePickup = dispatch.state === 'removed' && dispatch.removedBeforePickup === true;
+  const failedAtAnotherStart = dispatch.outcome?.status === 'failed' && scheduledStart !== undefined &&
+    Number.isFinite(dispatch.scheduledStart) && dispatch.scheduledStart !== scheduledStart;
+  return !removedBeforePickup && !failedAtAnotherStart;
 }
 
 const sharesIdentity = (group: MeetingGroup, dispatch: DispatchRecord): boolean =>
@@ -32,8 +35,8 @@ function removalReason(group: MeetingGroup | undefined, now: number, leadSeconds
 /** Queue membership is observational only. The ledger must atomically verify every returned mutation. */
 export function plan(groups: MeetingGroup[], dispatches: DispatchRecord[], pendingPayloads: Set<string>, now: number, leadSeconds: number, appearance?: BotSettings): PlannerAction[] {
   const actions: PlannerAction[] = [];
-  const blocking = dispatches.filter(blocksDispatch);
-  for (const dispatch of blocking) {
+  const retained = dispatches.filter(dispatch => blocksDispatch(dispatch));
+  for (const dispatch of retained) {
     const matches = groups.filter(group => sharesIdentity(group, dispatch));
     const pending = dispatch.state === 'queued' && pendingPayloads.has(dispatch.serializedPayload);
     if (dispatch.source === 'manual') {
@@ -49,7 +52,8 @@ export function plan(groups: MeetingGroup[], dispatches: DispatchRecord[], pendi
       const reason = removalReason(group, now, leadSeconds);
       if (reason) { actions.push({ type: 'remove', dispatch, reason }); continue; }
       // Release an old grouping only after exact pending removal. The next tick plans its new groups.
-      if (matches.length > 1 || blocking.some(other => other.botId !== dispatch.botId && sharesIdentity(group, other))) {
+      if (matches.length > 1 || retained.some(other => other.botId !== dispatch.botId &&
+        sharesIdentity(group, other) && blocksDispatch(other, group.start))) {
         actions.push({ type: 'remove', dispatch, reason: 'group membership changed' }); continue;
       }
       const appearanceChanged = appearance && (dispatch.payload.name !== appearance.name || dispatch.payload.thumbnailId !== appearance.thumbnailId);
@@ -78,7 +82,9 @@ export function plan(groups: MeetingGroup[], dispatches: DispatchRecord[], pendi
   const due = groups.filter(group => group.join && group.primary && now >= group.start - leadSeconds * 1000 && now < group.end)
     .sort((a, b) => a.start - b.start || (a.memberKeys[0] < b.memberKeys[0] ? -1 : a.memberKeys[0] > b.memberKeys[0] ? 1 : 0));
   for (const group of due) {
-    if (!blocking.some(dispatch => sharesIdentity(group, dispatch))) actions.push({ type: 'enqueue', group });
+    if (!retained.some(dispatch => sharesIdentity(group, dispatch) && blocksDispatch(dispatch, group.start))) {
+      actions.push({ type: 'enqueue', group });
+    }
   }
   return actions;
 }
