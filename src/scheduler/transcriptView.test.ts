@@ -183,3 +183,29 @@ test('consecutive speaker segments form readable turns while preserving correcti
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   } finally { await browser.close(); }
 });
+
+test('History shows Done and the drawer shows a final original when correction is skipped', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const processing = { videoState: 'ready', recordingReady: true, originalState: 'ready', correctionState: 'skipped' } as const;
+    const history = renderHistory([{ botId: 'b', meetingTitle: 'Original-only meeting', payload: { provider: 'google' },
+      pushedAt: Date.now(), scheduledStart: Date.now(), scheduledEnd: Date.now(), state: 'completed' } as never],
+    undefined, [], new Map([['b', processing]]));
+    await page.route('http://fixture.test/**', route => {
+      const url = new URL(route.request().url());
+      const path = url.pathname;
+      if (path === '/history') return route.fulfill({ contentType: 'text/html', body: history });
+      if (path.endsWith('/processing')) return route.fulfill({ json: processing });
+      if (path.endsWith('/video') || url.searchParams.get('version') !== 'original') return route.fulfill({ status: 404 });
+      return route.fulfill({ json: { ...processing, selectedVersion: 'original', selectedRevision: 'r1', correctedAvailable: false,
+        segments: [{ id: 's1', text: 'Final original transcript.', words: [] }], corrections: [], warnings: [] } });
+    });
+    await page.goto('http://fixture.test/history');
+    assert.equal(await page.locator('.history-entry').getByText('Done', { exact: true }).isVisible(), true);
+    await page.getByRole('button', { name: 'View meeting' }).click();
+    await page.getByText('Final original transcript.', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('group', { name: 'Transcript version' }).count(), 0);
+    assert.match(await page.getByRole('link', { name: 'TXT' }).getAttribute('href') || '', /version=original/);
+  } finally { await browser.close(); }
+});

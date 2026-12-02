@@ -1,5 +1,5 @@
 export function renderTranscriptDrawer(): string {
-  return '<dialog id="transcript-drawer" class="transcript-drawer" aria-labelledby="transcript-title"><header class="meeting-header transcript-heading"><h2 id="transcript-title">Meeting</h2><button type="button" id="transcript-close" aria-label="Close meeting">Close</button></header><div class="meeting-body"><section class="meeting-processing" aria-label="Meeting processing" aria-live="polite" aria-atomic="true"><p data-processing="video">Checking video status</p><p data-processing="transcription">Checking transcription status</p><p data-processing="correction">Checking correction status</p></section><section class="meeting-recording" aria-label="Recording"><p id="meeting-video-pending" class="meeting-video-pending">The recording will appear here when it is ready.</p><video hidden id="meeting-video" class="meeting-video" controls playsinline preload="metadata" aria-label="Meeting recording">Your browser does not support embedded video. Use the recording download below.</video><p id="meeting-video-error" class="meeting-video-error" role="status" hidden>Video could not be played. Download the recording to watch it.</p><div class="actions"><a id="meeting-recording-download">Download recording</a></div></section><section aria-labelledby="meeting-transcript-title"><header class="transcript-header"><h3 id="meeting-transcript-title">Transcript</h3><div class="transcript-versions" role="group" aria-label="Transcript version"><button type="button" data-transcript-version="corrected" aria-pressed="true">Corrected</button><button type="button" data-transcript-version="original" aria-pressed="false">Original</button></div><p id="transcript-status" role="status" aria-live="polite"></p><div id="transcript-downloads" class="actions" aria-label="Transcript downloads"></div></header><div id="transcript-content" class="transcript-content" aria-busy="false"></div></section></div><div id="transcript-tooltip" class="transcript-tooltip" role="tooltip" hidden></div></dialog>';
+  return '<dialog id="transcript-drawer" class="transcript-drawer" aria-labelledby="transcript-title"><header class="meeting-header transcript-heading"><h2 id="transcript-title">Meeting</h2><button type="button" id="transcript-close" aria-label="Close meeting">Close</button></header><div class="meeting-body"><section class="meeting-processing" aria-label="Meeting processing" aria-live="polite" aria-atomic="true"><p data-processing="video">Checking video status</p><p data-processing="transcription">Checking transcription status</p><p data-processing="correction">Checking correction status</p></section><section class="meeting-recording" aria-label="Recording"><p id="meeting-video-pending" class="meeting-video-pending">The recording will appear here when it is ready.</p><video hidden id="meeting-video" class="meeting-video" controls playsinline preload="metadata" aria-label="Meeting recording">Your browser does not support embedded video. Use the recording download below.</video><p id="meeting-video-error" class="meeting-video-error" role="status" hidden>Video could not be played. Download the recording to watch it.</p><div class="actions"><a id="meeting-recording-download">Download recording</a></div></section><section aria-labelledby="meeting-transcript-title"><header class="transcript-header"><h3 id="meeting-transcript-title">Transcript</h3><div class="transcript-versions" hidden role="group" aria-label="Transcript version"><button type="button" data-transcript-version="corrected" aria-pressed="true">Corrected</button><button type="button" data-transcript-version="original" aria-pressed="false">Original</button></div><p id="transcript-status" role="status" aria-live="polite"></p><div id="transcript-downloads" class="actions" aria-label="Transcript downloads"></div></header><div id="transcript-content" class="transcript-content" aria-busy="false"></div></section></div><div id="transcript-tooltip" class="transcript-tooltip" role="tooltip" hidden></div></dialog>';
 }
 export const transcriptDrawerStyles = `
 .transcript-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:60vw;height:100dvh;max-width:100vw;max-height:100dvh;padding:0;border:0;border-left:1px solid var(--line);background:var(--surface);color:var(--text);box-shadow:-12px 0 60px #0003;overflow:hidden}
@@ -29,6 +29,7 @@ export const transcriptDrawerStyles = `
 .transcript-heading{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}
 .transcript-heading h2{margin:0;font-size:22px;line-height:1.4;overflow-wrap:anywhere}
 .transcript-versions{display:flex;gap:8px}
+.transcript-versions[hidden]{display:none}
 .transcript-versions button{border:1px solid var(--line);border-radius:7px;padding:7px 14px;background:var(--surface);color:var(--text);cursor:pointer}
 .transcript-versions button[aria-pressed=true]{background:var(--soft);color:var(--accent);border-color:var(--accent)}
 .transcript-versions button:disabled{opacity:.55;cursor:default}
@@ -60,7 +61,8 @@ const videoError = document.getElementById('meeting-video-error');
 const videoDownload = document.getElementById('meeting-recording-download');
 const videoPending = document.getElementById('meeting-video-pending');
 const progress = drawer.querySelector('.meeting-processing');
-const versions = [...drawer.querySelectorAll('[data-transcript-version]')];
+const versionControls = drawer.querySelector('.transcript-versions');
+const versions = [...versionControls.querySelectorAll('[data-transcript-version]')];
 let bot, origin, desired = 'corrected', request, timer, sequence = 0, scrollPosition, activeChange, hideTimer, videoBot;
 const clearTooltip = () => { tooltip.hidden = true; activeChange = undefined; };
 const showTooltip = (element, original) => {
@@ -80,6 +82,7 @@ function processingIndicator(name, state, labels) {
   indicator.dataset.state = ['encoding','uploading','running'].includes(state) ? 'running' : state === 'failed' ? 'failed' : state === 'ready' ? 'ready' : 'waiting';
 }
 function renderProcessing(view) {
+  versionControls.hidden = view.correctionState === 'skipped';
   processingIndicator('video', view.videoState, { encoding: 'Encoding to MP4', uploading: 'Uploading video', ready: 'Video ready', failed: 'Video processing failed', waiting: 'Waiting for recording', unavailable: 'Video unavailable', unknown: 'Video status unknown' });
   processingIndicator('transcription', view.originalState, { waiting: 'Waiting for transcription', queued: 'Transcription queued', running: 'Transcription running', ready: 'Transcription complete', failed: 'Transcription failed', unavailable: 'Transcription unavailable' });
   processingIndicator('correction', view.correctionState, { waiting: 'Waiting for correction', pending: 'Correction pending', running: 'Correction running', ready: 'Correction complete', failed: 'Correction failed', skipped: 'Correction skipped', unavailable: 'Correction unavailable' });
@@ -161,7 +164,8 @@ async function load() {
       versions.forEach(button => { button.disabled = true; });
       content.replaceChildren(); downloads.replaceChildren(); if (pending) timer = setTimeout(load,5000); return;
     }
-    const response = await fetch(base + '/recordings/' + encodeURIComponent(bot) + '/transcript?version=' + desired, { signal: request.signal });
+    const version = processing.correctionState === 'skipped' ? 'original' : selectedVersion;
+    const response = await fetch(base + '/recordings/' + encodeURIComponent(bot) + '/transcript?version=' + version, { signal: request.signal });
     if (!response.ok) throw new Error(response.status === 404 ? 'Transcript unavailable' : 'Transcript retrieval failed');
     const view = await response.json();
     if (!drawer.open || current !== sequence || bot !== selectedBot || desired !== selectedVersion) return;
@@ -178,6 +182,7 @@ document.addEventListener('click', event => {
   videoBot = undefined; videoError.hidden = true; video.hidden = true; videoPending.hidden = false; videoPending.textContent = 'Checking recording status…'; videoDownload.parentElement.hidden = true;
   progress.querySelectorAll('p').forEach(item => { item.dataset.state = 'waiting'; item.textContent = 'Checking status…'; });
   content.replaceChildren(); downloads.replaceChildren(); status.textContent = 'Loading transcript…';
+  versionControls.hidden = true;
   versions.forEach(button => { button.disabled = false; });
   drawer.showModal(); body.scrollTop = 0; load();
 });
