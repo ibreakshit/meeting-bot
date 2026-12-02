@@ -7,6 +7,7 @@ On the fingerprint page, 522 of 540 values match win11-2, up from 194 of 543 for
 Every remaining difference is one Linux cannot produce (listed below).
 In a new Meet hosted on the Mac mini, the off-production bot's request reached the host on both tries that got past the pre-join screen, and the host admitted it on try 3.
 It was still in the call at the 90-second check, with zero pointer events.
+After the fixes those tries found, the images went to both production workers, and the production bot, invited through the dashboard, was admitted on its first request, recorded and uploaded the meeting.
 
 Both the browser identity and the input method changed between the refused runs and this one, so this result does not show which of them Meet reacted to.
 win11-2's own Chrome was also refused four times with mouse input and admitted twice with keyboard only, so input alone was enough to change the outcome there.
@@ -70,6 +71,24 @@ The read-only scheduler check before each try found nothing due within 30 minute
 | 3 | 16:52 | Guest chooser, name and Ask to join by keyboard in four seconds. The host saw the request, admitted "Jiho's Assistant" at 16:52:49, and it was still in the call at 16:54:22. Zero pointer events. The bot did not recognize the Korean call and left when its lobby wait ran out; fixed in e5147bc. The host ended the room for everyone. | [Load](assets/2026-12-02-windows-chrome-match/try3-guest-load.png) · [Guest waiting](assets/2026-12-02-windows-chrome-match/try3-guest-waiting.png) · [Host request](assets/2026-12-02-windows-chrome-match/try3-host-request.png) · [Waiting list](assets/2026-12-02-windows-chrome-match/try3-host-waiting-list.png) · [Guest joined](assets/2026-12-02-windows-chrome-match/try3-guest-joined.png) · [Guest at 90 seconds](assets/2026-12-02-windows-chrome-match/try3-guest-90-seconds.png) · [Host at 90 seconds](assets/2026-12-02-windows-chrome-match/try3-host-90-seconds.png) · [Room ended](assets/2026-12-02-windows-chrome-match/try3-host-room-ended.png) |
 
 Host screenshots are cropped to the Meet window, with the card showing the signed-in account covered.
+
+## Production
+
+Both production sidecar and worker pairs moved to these images on 2026-12-02 at 17:05 KST, one pair at a time, each only after a check that both workers were idle and nothing was due.
+Their environment, mounts, command and networks matched the running containers, and only the images and the sidecars' network settings changed.
+The scheduler, Redis, object storage and the sidecars' old profile volumes were left alone, and the previous images are kept for rollback.
+
+One live test then used the dashboard's Invite bot dialog with a new Meet (`nkb-bqno-ihq`) hosted on the Mac mini, under the same rules as above.
+
+| KST | Step | Screenshots |
+| --- | --- | --- |
+| 17:10:13 | The dashboard queued the link and worker 2 took it the same second. | [Invite](assets/2026-12-02-windows-chrome-match/prod-dashboard-invite.png) · [Queued](assets/2026-12-02-windows-chrome-match/prod-dashboard-queued.png) |
+| 17:10:17 | The bot asked to join by keyboard on its first attempt and waited as "Jiho's Assistant". | [Guest waiting](assets/2026-12-02-windows-chrome-match/prod-guest-waiting.png) · [Host request](assets/2026-12-02-windows-chrome-match/prod-host-request.png) · [Waiting list](assets/2026-12-02-windows-chrome-match/prod-host-waiting-list.png) |
+| 17:11:13 | The host admitted it; recording started two seconds later, with zero pointer events. | [Guest joined](assets/2026-12-02-windows-chrome-match/prod-guest-joined.png) · [Host joined](assets/2026-12-02-windows-chrome-match/prod-host-joined.png) |
+| 17:12:47 | Still in the call, two participants. | [Guest at 90 seconds](assets/2026-12-02-windows-chrome-match/prod-guest-90-seconds.png) · [Host at 90 seconds](assets/2026-12-02-windows-chrome-match/prod-host-90-seconds.png) |
+| 17:13:19 | The host ended the meeting for everyone; the bot stopped the 130-second recording, uploaded it and reported completion. Both queues were empty afterwards. | [Room ended](assets/2026-12-02-windows-chrome-match/prod-host-room-ended.png) |
+
+The recording's transcript failed, as every transcript has since 2026-11-24; that is the separate transcription service, recorded in [known issues](known-issues.md).
 
 ## Verification
 
