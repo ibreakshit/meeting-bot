@@ -118,6 +118,7 @@ for (const scenario of [
   { name: 'admitted guests complete the Gemini join confirmation before recording', anonymous: false, devicePrompt: false, admissionPrompt: true },
   { name: 'anonymous guests continue as guest before naming themselves', anonymous: true, devicePrompt: false, admissionPrompt: false, guestChooser: true },
   { name: 'Korean guests dismiss the device prompt and sign-in tip before asking to join', anonymous: true, devicePrompt: true, admissionPrompt: true, guestChooser: true, signInTip: true, korean: true, joinText: '참여 요청' },
+  { name: 'Korean guests dismiss a device prompt that takes focus while they type their name', anonymous: true, devicePrompt: 'while typing', admissionPrompt: false, korean: true, joinText: '참여 요청' },
   { name: 'guests can submit when Meet adds device status to the join accessible name', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Ask to join', joinAccessibleName: 'Ask to join without microphone & camera' },
   { name: 'anonymous guests activate the German join button', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Teilnahme erbitten' },
 ]) test(scenario.name, { timeout: 20_000 }, async t => {
@@ -126,7 +127,7 @@ for (const scenario of [
       <input type="text" hidden aria-label="Search">
       ${scenario.guestChooser ? `<button id="guest" onclick="this.remove(); document.querySelector(\'#prejoin\').hidden = false">${scenario.korean ? '게스트로 계속' : 'Continue as guest'}</button><div id="prejoin" hidden>` : '<div>'}
       ${scenario.anonymous ? `<label>${scenario.korean ? '이름이 무엇인가요?' : 'Your name'} <input type="text" id="guest-name"></label>` : ''}
-      ${scenario.devicePrompt ? `<div id="device-prompt" role="dialog"><button onclick="document.body.dataset.unexpectedActivation = 'true'">Use microphone</button><button onclick="this.parentElement.remove()">${scenario.korean ? '마이크 없이 계속' : 'Continue without microphone'}</button></div>` : ''}
+      ${scenario.devicePrompt === true ? `<div id="device-prompt" role="dialog"><button onclick="document.body.dataset.unexpectedActivation = 'true'">Use microphone</button><button onclick="this.parentElement.remove()">${scenario.korean ? '마이크 없이 계속' : 'Continue without microphone'}</button></div>` : ''}
       <button hidden>Ask to join</button>
       <button id="other" onclick="document.body.dataset.unexpectedActivation = 'true'">Other ways to join</button>
       <button ${scenario.anonymous ? 'disabled' : ''} id="join" ${scenario.joinAccessibleName ? `aria-label="${scenario.joinAccessibleName}"` : ''}>${scenario.joinText ?? 'Ask to join anyway'}</button></div>
@@ -139,6 +140,19 @@ for (const scenario of [
       document.querySelector('#guest-name')?.addEventListener('input', event => {
         document.querySelector('#join').disabled = !event.target.value;
       });
+      if (${JSON.stringify(scenario.devicePrompt)} === 'while typing') {
+        // Meet can open its device prompt seconds after load and focus its first button.
+        document.querySelector('#guest-name').addEventListener('input', () => setTimeout(() => {
+          const prompt = document.createElement('div');
+          prompt.id = 'device-prompt';
+          prompt.setAttribute('role', 'dialog');
+          prompt.innerHTML = '<button>마이크 사용</button><button>마이크 없이 계속</button>';
+          prompt.firstChild.onclick = () => { document.body.dataset.unexpectedActivation = 'true'; };
+          prompt.lastChild.onclick = () => prompt.remove();
+          document.body.append(prompt);
+          prompt.firstChild.focus();
+        }, 0), { once: true });
+      }
       document.addEventListener('click', event => {
         if (['join', 'confirm'].includes(event.target.id)) {
           document.body.dataset[event.target.id + 'Activation'] = JSON.stringify({

@@ -56,15 +56,18 @@ export async function pressMeetControl(target: Locator, checkScreen: () => Promi
   await target.page().keyboard.press('Enter');
 }
 
-export async function typeMeetName(target: Locator, name: string, checkScreen: () => Promise<void>): Promise<void> {
+/**
+ * Types the guest name. Returns false when Meet moves focus to a new prompt part way,
+ * so the caller can handle the prompt and type the name again.
+ */
+export async function typeMeetName(target: Locator, name: string, checkScreen: () => Promise<void>): Promise<boolean> {
   await focusMeetControl(target, checkScreen);
   const { keyboard } = target.page();
   await keyboard.press('Control+A');
   for (const character of name) {
-    if (!(await target.evaluateAll(elements => elements.some(element => element === document.activeElement)))) {
-      throw new Error('Google Meet took focus from the guest name field');
-    }
+    if (!(await target.evaluateAll(elements => elements.some(element => element === document.activeElement)))) return false;
     await keyboard.type(character, { delay: 45 + Math.random() * 65 });
   }
   if (await target.inputValue({ timeout: 500 }) !== name) throw new Error('Google Meet did not accept the guest name');
+  return true;
 }

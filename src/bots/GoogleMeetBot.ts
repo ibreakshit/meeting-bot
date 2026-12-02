@@ -278,8 +278,7 @@ export class GoogleMeetBot extends MeetBotBase {
             error => !(error instanceof GoogleMeetJoinBlockedError || error instanceof MeetAdmissionStoppedError));
             if (!next) throw new Error('No Google Meet pre-join action');
             if (next.action === 'name') {
-              await typeMeetName(next.target, displayName, checkPreJoin);
-              nameField = next.target;
+              if (await typeMeetName(next.target, displayName, checkPreJoin)) nameField = next.target;
               continue;
             }
             if (next.action === 'join' && thumbnailId && !cameraConfigured) {
