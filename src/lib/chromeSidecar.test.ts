@@ -99,7 +99,7 @@ test('Chrome sidecar keeps meeting pages clickable when they try to launch a des
   assert.equal(await page.locator('body').getAttribute('data-clicked'), 'yes', 'a protocol launch prompt must not swallow page clicks');
 });
 
-test('Chrome sidecar presents one Windows Chrome to pages, frames and workers from their first script', { timeout: 90_000 }, async t => {
+test('Chrome sidecar presents one Windows Chrome to pages, frames, workers and service workers', { timeout: 90_000 }, async t => {
   const container = `meeting-bot-chrome-identity-test-${randomUUID()}`;
   t.after(() => { docker('rm', '--force', container); });
   docker('run', '--detach', '--name', container, '--shm-size', '1g', '--publish', '127.0.0.1::9223',
@@ -145,6 +145,27 @@ test('Chrome sidecar presents one Windows Chrome to pages, frames and workers fr
   assert.match(identity.renderer, /Direct3D11/);
   assert.equal(headers['sec-ch-ua-platform'], '"Windows"');
   assert.equal(headers['user-agent'], identity.page.userAgent);
+
+  // A service worker answers no DevTools command until it runs, and fixes its user agent
+  // when it starts. Serve one from the sidecar's own localhost, a secure origin.
+  docker('exec', container, 'bash', '-c', `mkdir -p /tmp/sw-fixture && cd /tmp/sw-fixture &&
+    echo "<script>navigator.serviceWorker.onmessage = (event) => { window.sw = event.data; };
+      navigator.serviceWorker.register('sw.js');</script>" > index.html &&
+    echo "self.oninstall = () => self.skipWaiting();
+      self.onactivate = (event) => event.waitUntil(self.clients.claim().then(() => self.clients.matchAll()).then((clients) =>
+        clients.forEach((client) => client.postMessage({ userAgent: navigator.userAgent, platform: navigator.platform, uaPlatform: navigator.userAgentData.platform }))));" > sw.js`);
+  docker('exec', '--detach', container, 'python3', '-m', 'http.server', '8000', '--bind', '127.0.0.1', '--directory', '/tmp/sw-fixture');
+  const serviceWorker = await (async () => {
+    for (let tries = 0; tries < 50; tries++) {
+      if (await page.goto('http://127.0.0.1:8000/').then(response => response?.ok(), () => false)) {
+        return await page.waitForFunction(() => (window as any).sw, null, { timeout: 15_000 }).then(handle => handle.jsonValue());
+      }
+      await page.waitForTimeout(100);
+    }
+    assert.fail('the service worker fixture did not start');
+  })();
+  assert.deepEqual(serviceWorker, { userAgent: identity.page.userAgent, platform: 'Win32', uaPlatform: 'Windows' });
+  assert.equal(docker('inspect', '--format', '{{.State.Running}}', container), 'true');
   await browser.close();
 
   // Without the identity agent new pages would start as Linux Chrome: the sidecar must stop.

@@ -8,7 +8,8 @@ Windows identity, and only then lets it run.
 
 A small script, run before any page or worker script, covers what Chrome has no
 override for: navigator.platform (Chrome applies the DevTools override only for
-the last-attached client and never in workers) and WebGL, which the sidecar
+the last-attached client and never in workers), a service worker's user agent
+(fixed when it starts, before any override) and WebGL, which the sidecar
 renders with SwiftShader instead of Direct3D 11. WebGL reports the reference
 machine's vendor, renderer, limits, shader precision and extensions; extensions
 SwiftShader adds are hidden, and ones only Direct3D has cannot be added.
@@ -38,6 +39,8 @@ COMMAND_TIMEOUT = 10
 # Proxies keep each replaced function's name, length and [native code] source text.
 PATCH_TEMPLATE = """(() => {
   const platform = __PLATFORM__;
+  const userAgent = __USER_AGENT__;
+  const platformVersion = __PLATFORM_VERSION__;
   const reference = __WEBGL__;
   const nativeSource = new WeakMap();
   const toString = Function.prototype.toString;
@@ -53,6 +56,15 @@ PATCH_TEMPLATE = """(() => {
   };
   for (const name of ['Navigator', 'WorkerNavigator']) {
     replace(self[name] && self[name].prototype, 'platform', 'get', () => platform);
+  }
+  if (self.ServiceWorkerGlobalScope && self instanceof ServiceWorkerGlobalScope) {
+    replace(WorkerNavigator.prototype, 'userAgent', 'get', () => userAgent);
+    replace(WorkerNavigator.prototype, 'appVersion', 'get', () => userAgent.slice('Mozilla/'.length));
+    const data = self.NavigatorUAData && NavigatorUAData.prototype;
+    const windows = (values) => ({ ...values, platform: 'Windows', ...('platformVersion' in values ? { platformVersion } : {}) });
+    replace(data, 'platform', 'get', () => 'Windows');
+    replace(data, 'getHighEntropyValues', 'value', (target, uaData, args) => Reflect.apply(target, uaData, args).then(windows));
+    replace(data, 'toJSON', 'value', (target, uaData, args) => windows(Reflect.apply(target, uaData, args)));
   }
   const strings = new Map([[0x9245, reference.vendor], [0x9246, reference.renderer]]);
   for (const [name, key] of [['WebGLRenderingContext', 'webgl'], ['WebGL2RenderingContext', 'webgl2']]) {
@@ -95,15 +107,14 @@ PATCH_TEMPLATE = """(() => {
 })();"""
 
 
-def identity_patch():
+def identity_patch(override):
     with open(WEBGL_REFERENCE, encoding="utf-8") as reference:
         webgl = json.load(reference)
     return (PATCH_TEMPLATE
             .replace("__PLATFORM__", json.dumps(NAVIGATOR_PLATFORM))
+            .replace("__USER_AGENT__", json.dumps(override["userAgent"]))
+            .replace("__PLATFORM_VERSION__", json.dumps(PLATFORM_VERSION))
             .replace("__WEBGL__", json.dumps(webgl, separators=(",", ":"))))
-
-
-IDENTITY_PATCH = identity_patch()
 
 
 class DevTools:
@@ -113,7 +124,8 @@ class DevTools:
         self.pending = {}
         self.attached = asyncio.Queue()
 
-    async def send(self, method, params=None, session=None):
+    async def post(self, method, params=None, session=None):
+        """Send a command now; await the returned coroutine for its result."""
         message_id = next(self.ids)
         future = asyncio.get_running_loop().create_future()
         self.pending[message_id] = future
@@ -121,10 +133,25 @@ class DevTools:
         if session:
             message["sessionId"] = session
         await self.ws.send(json.dumps(message))
+        return self.result(method, future)
+
+    async def result(self, method, future):
         result = await asyncio.wait_for(future, COMMAND_TIMEOUT)
         if "error" in result:
             raise RuntimeError(f"{method}: {result['error'].get('message')}")
         return result.get("result", {})
+
+    async def send(self, method, params=None, session=None):
+        return await (await self.post(method, params, session))
+
+    async def run(self, session, commands):
+        """Send commands in order without waiting between them, then wait for all.
+
+        A paused service worker answers nothing until it runs, but still applies
+        queued commands, in order, before its first script.
+        """
+        results = [await self.post(method, params, session) for method, params in commands]
+        return await asyncio.gather(*results)
 
     async def read(self):
         async for raw in self.ws:
@@ -191,7 +218,7 @@ def is_web_content(info):
     return info["type"] in PAGE_TYPES | WORKER_TYPES and not info.get("url", "").startswith(("chrome-extension://", "chrome://", "devtools://"))
 
 
-async def configure(cdp, override, attached):
+async def configure(cdp, override, patch, attached):
     session = attached["sessionId"]
     info = attached["targetInfo"]
     kind = info["type"]
@@ -201,16 +228,20 @@ async def configure(cdp, override, attached):
         # targets alive after an incognito context is gone, which breaks Playwright.
         if attached.get("waitingForDebugger") and is_web_content(info):
             if kind in PAGE_TYPES:
-                await cdp.send("Emulation.setUserAgentOverride", override, session)
-                # New-document scripts only run while the Page domain is enabled.
-                await cdp.send("Page.enable", None, session)
-                await cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": IDENTITY_PATCH, "runImmediately": True}, session)
+                identity = [
+                    ("Emulation.setUserAgentOverride", override),
+                    # New-document scripts only run while the Page domain is enabled.
+                    ("Page.enable", None),
+                    ("Page.addScriptToEvaluateOnNewDocument", {"source": patch, "runImmediately": True}),
+                ]
             else:
-                await cdp.send("Network.setUserAgentOverride", override, session)
-                await cdp.send("Runtime.evaluate", {"expression": IDENTITY_PATCH}, session)
-            # Out-of-process frames and dedicated workers attach through their parent.
-            await cdp.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}, session)
-            await cdp.send("Runtime.runIfWaitingForDebugger", None, session)
+                identity = [("Network.setUserAgentOverride", override), ("Runtime.evaluate", {"expression": patch})]
+            await cdp.run(session, [
+                *identity,
+                # Out-of-process frames and dedicated workers attach through their parent.
+                ("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}),
+                ("Runtime.runIfWaitingForDebugger", None),
+            ])
             return
         if attached.get("waitingForDebugger"):
             await cdp.send("Runtime.runIfWaitingForDebugger", None, session)
@@ -227,6 +258,7 @@ async def main():
         cdp = DevTools(ws)
         reader = asyncio.create_task(cdp.read())
         override = windows_override(await native_identity(cdp))
+        patch = identity_patch(override)
         await cdp.send("Target.setAutoAttach", {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True})
         print(f"windows-identity: ready, {override['userAgent']}", flush=True)
         tasks = set()
@@ -246,7 +278,7 @@ async def main():
                 if failures:
                     raise failures[0]
                 reader.result()
-            task = asyncio.create_task(configure(cdp, override, getter.result()))
+            task = asyncio.create_task(configure(cdp, override, patch, getter.result()))
             tasks.add(task)
             task.add_done_callback(settle)
 
