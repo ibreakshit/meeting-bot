@@ -234,6 +234,22 @@ if not record then
   return true
 end
 local kind = ARGV[4]
+local stages = {encoding = 1, uploading = 2, failed = 3}
+local stage = kind == 'logs' and report.category == 'RecordingProcessing' and stages[report.subCategory]
+if stage then
+  if record.outcome or record.state == 'unknown' or record.state == 'removed' then return true end
+  local logs = record.logs or {}
+  for i = #logs, 1, -1 do
+    local previous = logs[i]
+    if previous.category == 'RecordingProcessing' and stages[previous.subCategory] then
+      if stages[previous.subCategory] >= stage then return true end
+      break
+    end
+  end
+  if not redis.call('ZSCORE', KEYS[4], record.botId) then
+    visibleHistory(record.botId, report.receivedAt)
+  end
+end
 if kind == 'recording' then
   mergeRecording(record, cjson.decode(ARGV[5]))
 else

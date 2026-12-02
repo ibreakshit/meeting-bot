@@ -508,6 +508,7 @@ class DiskUploader implements IUploader {
       await execFileAsync('ffmpeg', [
         '-y',
         '-i', filePath,
+        '-fps_mode', 'vfr',
         '-c:v', 'libx264',
         '-preset', 'veryfast',
         '-pix_fmt', 'yuv420p',
@@ -609,7 +610,6 @@ class DiskUploader implements IUploader {
       await this.ensureWebmDurationMetadata(filePath);
 
       if (!this.compressedFilePath) {
-        await this.reportProcessing('encoding');
         this.compressedFilePath = await compressRecording(filePath, this._logger);
         if (this.compressedFilePath) this.contentType = 'video/mp4';
         else await this.ensureRequestedContainer(filePath);
@@ -798,6 +798,7 @@ class DiskUploader implements IUploader {
         throw new Error(`Unable to access the temp recording file on disk: ${this._userId} ${this._botId}`);
       }
 
+      if (!this.compressedFilePath) await this.reportProcessing('encoding');
       const goodToGo = await this.finalizeDiskWriting();
 
       if (this.forceUpload) {

@@ -36,7 +36,8 @@ export async function compressRecording(inputPath: string, logger: Pick<Logger, 
       '-map', '0:v:0', '-map', '0:a:0?',
       // Use display aspect ratio for non-square pixels, with even H.264 dimensions.
       '-vf', 'scale=w=\'trunc(min(1280,min(720*dar,iw*sar))/2)*2\':h=\'trunc(ow/dar/2)*2\',setsar=1',
-      '-c:v', 'libx264', '-preset', 'medium', '-crf', '26', '-pix_fmt', 'yuv420p', '-threads', '2',
+      // Browser WebM can advertise a nominal 1000 fps despite sparse frame timestamps.
+      '-fps_mode', 'vfr', '-c:v', 'libx264', '-preset', 'medium', '-crf', '26', '-pix_fmt', 'yuv420p', '-threads', '2',
       '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outputPath
     ], { timeout: Math.min(7200000, Math.max(60000, duration * 2000)), killSignal: 'SIGKILL', maxBuffer: 1024 * 1024 });
     const output = await inspectMedia(outputPath);
