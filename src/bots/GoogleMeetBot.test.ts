@@ -13,7 +13,7 @@ import { WaitingAtLobbyRetryError } from '../error';
 
 interface MeetFixtureBot {
   page: Page;
-  joinMeeting(params: JoinParams & { pushState(status: BotStatus): void }): Promise<void>;
+  joinMeeting(params: JoinParams & { pushState(status: BotStatus): void; scheduledEnd?: number }): Promise<void>;
   recordMeetingPage(): Promise<void>;
   dismissPostJoinPrompts(): Promise<void>;
 }
@@ -118,6 +118,7 @@ for (const scenario of [
   { name: 'admitted guests complete the Gemini join confirmation before recording', anonymous: false, devicePrompt: false, admissionPrompt: true },
   { name: 'anonymous guests continue as guest before naming themselves', anonymous: true, devicePrompt: false, admissionPrompt: false, guestChooser: true },
   { name: 'Korean guests dismiss the device prompt and sign-in tip before asking to join', anonymous: true, devicePrompt: true, admissionPrompt: true, guestChooser: true, signInTip: true, korean: true, joinText: '참여 요청' },
+  { name: 'guests can submit when Meet adds device status to the join accessible name', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Ask to join', joinAccessibleName: 'Ask to join without microphone & camera' },
   { name: 'anonymous guests activate the German join button', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Teilnahme erbitten' },
 ]) test(scenario.name, { timeout: 20_000 }, async t => {
   const params = await startMeetFixture(t, `<!doctype html><body>
@@ -128,7 +129,7 @@ for (const scenario of [
       ${scenario.devicePrompt ? `<div id="device-prompt" role="dialog"><button onclick="document.body.dataset.unexpectedActivation = 'true'">Use microphone</button><button onclick="this.parentElement.remove()">${scenario.korean ? '마이크 없이 계속' : 'Continue without microphone'}</button></div>` : ''}
       <button hidden>Ask to join</button>
       <button id="other" onclick="document.body.dataset.unexpectedActivation = 'true'">Other ways to join</button>
-      <button ${scenario.anonymous ? 'disabled' : ''} id="join">${scenario.joinText ?? 'Ask to join anyway'}</button></div>
+      <button ${scenario.anonymous ? 'disabled' : ''} id="join" ${scenario.joinAccessibleName ? `aria-label="${scenario.joinAccessibleName}"` : ''}>${scenario.joinText ?? 'Ask to join anyway'}</button></div>
       ${scenario.signInTip ? `<aside id="tip"><p>${scenario.korean ? 'Google 계정으로 로그인' : 'Sign in with your Google account'}</p><button onclick="this.parentElement.remove()">${scenario.korean ? '확인' : 'Got it'}</button></aside>` : ''}
       <script>
       let pointerEvents = 0;
@@ -174,7 +175,7 @@ for (const scenario of [
   bot.dismissPostJoinPrompts = () => Promise.resolve();
   const states: BotStatus[] = [];
   try {
-    await bot.joinMeeting({ ...params, pushState: status => states.push(status) });
+    await bot.joinMeeting({ ...params, ...(scenario.joinAccessibleName ? { scheduledEnd: Date.now() + 8000 } : {}), pushState: status => states.push(status) });
     assert.deepEqual(states, ['joined', 'finished']);
     assert.equal(await bot.page.locator('body').getAttribute('data-guest-name'), scenario.anonymous ? 'Meeting assistant' : '');
   } finally {
