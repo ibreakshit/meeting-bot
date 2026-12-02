@@ -13,3 +13,14 @@
 - Found during the Windows Chrome rollout ([report](2026-12-02-windows-chrome-match.md)); deferred because the transcription service is outside that change.
 
 - Resolved on 2026-12-02 by running Vulkan stages on m5. The first failed recording produced a readable transcript in isolation and through production. See the [deployment and rollback record](../operations/2026-12-02-transcription-m5-deployment.md).
+
+## Recording compression runs at about real time
+
+- Where: the worker's MP4 compression before upload (`ffmpeg ... -c:v libx264 -preset medium -crf 26 -threads 2`), between "Patched WebM recording duration metadata" and "Upload ... complete".
+- Trigger: the 2026-12-02 production live test's 310-second recording took 6 minutes 50 seconds to compress, at about 210% CPU, and the MP4 grew past 18 MB from a 3.5 MB WebM.
+  The WebM's video stream reports `r_frame_rate=1000/1` (MediaRecorder's millisecond time base); MP4 output may then be encoded at a constant 1000 frames per second of duplicated frames.
+  That cause is a hypothesis and was not verified.
+- Risk if left: the worker stays busy for about the meeting's length after it ends, so a meeting right after a long one waits for the other worker or starts late.
+- What forces the fix: back-to-back meetings on one worker, or long meetings.
+  The first step is to compare the output's frame count with the input's and, if confirmed, set the output frame rate or `-fps_mode vfr`.
+- Found during the m5 Linux Chrome rollout ([report](2026-12-02-m5-linux-chrome-match.md)); deferred because the worker's compression is outside that change.

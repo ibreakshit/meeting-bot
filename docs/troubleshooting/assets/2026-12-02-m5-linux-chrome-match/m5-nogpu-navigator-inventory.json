@@ -1,0 +1,694 @@
+{
+  "collectedAt": "2026-12-02T09:21:23.903Z",
+  "navigatorInventory": {
+    "maxTouchPoints": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "number",
+      "value": 0
+    },
+    "scheduling": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object Scheduling]"
+    },
+    "userActivation": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object UserActivation]"
+    },
+    "geolocation": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object Geolocation]"
+    },
+    "ink": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object Ink]"
+    },
+    "doNotTrack": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "value": null
+    },
+    "mediaCapabilities": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object MediaCapabilities]"
+    },
+    "permissions": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object Permissions]"
+    },
+    "webkitTemporaryStorage": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object DeprecatedStorageQuota]"
+    },
+    "webkitPersistentStorage": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object DeprecatedStorageQuota]"
+    },
+    "windowControlsOverlay": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object WindowControlsOverlay]"
+    },
+    "hardwareConcurrency": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "number",
+      "value": 32
+    },
+    "cookieEnabled": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "boolean",
+      "value": true
+    },
+    "appCodeName": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "Mozilla"
+    },
+    "appName": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "Netscape"
+    },
+    "appVersion": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+    },
+    "platform": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "Linux x86_64"
+    },
+    "product": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "Gecko"
+    },
+    "productSub": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "20030107"
+    },
+    "userAgent": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+    },
+    "vendor": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "Google Inc."
+    },
+    "vendorSub": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": ""
+    },
+    "language": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "string",
+      "value": "en-US"
+    },
+    "languages": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "value": [
+        "en-US",
+        "en"
+      ]
+    },
+    "onLine": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "boolean",
+      "value": true
+    },
+    "webdriver": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "boolean",
+      "value": false
+    },
+    "plugins": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object PluginArray]"
+    },
+    "mimeTypes": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object MimeTypeArray]"
+    },
+    "pdfViewerEnabled": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "boolean",
+      "value": true
+    },
+    "connection": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object NetworkInformation]"
+    },
+    "getGamepads": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "getGamepads",
+      "arity": 0
+    },
+    "javaEnabled": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "javaEnabled",
+      "arity": 0
+    },
+    "sendBeacon": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "sendBeacon",
+      "arity": 1
+    },
+    "vibrate": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "vibrate",
+      "arity": 1
+    },
+    "mediaSession": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object MediaSession]"
+    },
+    "constructor": {
+      "accessor": false,
+      "enumerable": false,
+      "type": "function",
+      "name": "Navigator",
+      "arity": 0
+    },
+    "cpuPerformance": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "number",
+      "value": 4
+    },
+    "clipboard": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object Clipboard]"
+    },
+    "credentials": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object CredentialsContainer]"
+    },
+    "keyboard": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object Keyboard]"
+    },
+    "managed": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object NavigatorManagedData]"
+    },
+    "mediaDevices": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object MediaDevices]"
+    },
+    "serviceWorker": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object ServiceWorkerContainer]"
+    },
+    "virtualKeyboard": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object VirtualKeyboard]"
+    },
+    "wakeLock": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object WakeLock]"
+    },
+    "deviceMemory": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "number",
+      "value": 32
+    },
+    "userAgentData": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object NavigatorUAData]"
+    },
+    "locks": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object LockManager]"
+    },
+    "storage": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object StorageManager]"
+    },
+    "gpu": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object GPU]"
+    },
+    "login": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object NavigatorLogin]"
+    },
+    "devicePosture": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object DevicePosture]"
+    },
+    "hid": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object HID]"
+    },
+    "presentation": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object Presentation]"
+    },
+    "serial": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object Serial]"
+    },
+    "usb": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object USB]"
+    },
+    "xr": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object XRSystem]"
+    },
+    "storageBuckets": {
+      "accessor": true,
+      "enumerable": true,
+      "type": "object",
+      "tag": "[object StorageBucketManager]"
+    },
+    "clearAppBadge": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "clearAppBadge",
+      "arity": 0
+    },
+    "getBattery": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "getBattery",
+      "arity": 0
+    },
+    "getUserMedia": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "getUserMedia",
+      "arity": 3
+    },
+    "requestMIDIAccess": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "requestMIDIAccess",
+      "arity": 0
+    },
+    "requestMediaKeySystemAccess": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "requestMediaKeySystemAccess",
+      "arity": 2
+    },
+    "setAppBadge": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "setAppBadge",
+      "arity": 0
+    },
+    "webkitGetUserMedia": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "webkitGetUserMedia",
+      "arity": 3
+    },
+    "getInstalledRelatedApps": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "getInstalledRelatedApps",
+      "arity": 0
+    },
+    "install": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "install",
+      "arity": 0
+    },
+    "registerProtocolHandler": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "registerProtocolHandler",
+      "arity": 2
+    },
+    "unregisterProtocolHandler": {
+      "accessor": false,
+      "enumerable": true,
+      "type": "function",
+      "name": "unregisterProtocolHandler",
+      "arity": 2
+    },
+    "Symbol(Symbol.toStringTag)": {
+      "accessor": false,
+      "enumerable": false,
+      "type": "string",
+      "value": "Navigator"
+    }
+  },
+  "fontconfigFamilies": [
+    "C059",
+    "D050000L",
+    "DejaVu Sans",
+    "DejaVu Sans Mono",
+    "DejaVu Serif",
+    "Droid Sans Fallback",
+    "Liberation Mono",
+    "Liberation Sans",
+    "Liberation Sans Narrow",
+    "Liberation Serif",
+    "Nimbus Mono PS",
+    "Nimbus Roman",
+    "Nimbus Sans",
+    "Nimbus Sans Narrow",
+    "Noto Color Emoji",
+    "Noto Kufi Arabic",
+    "Noto Looped Lao",
+    "Noto Looped Lao Bold",
+    "Noto Looped Lao Regular",
+    "Noto Looped Thai",
+    "Noto Looped Thai Bold",
+    "Noto Looped Thai Regular",
+    "Noto Mono",
+    "Noto Music",
+    "Noto Naskh Arabic",
+    "Noto Nastaliq Urdu",
+    "Noto Rashi Hebrew",
+    "Noto Sans",
+    "Noto Sans Adlam",
+    "Noto Sans Adlam Unjoined",
+    "Noto Sans AnatoHiero",
+    "Noto Sans Anatolian Hieroglyphs",
+    "Noto Sans Arabic",
+    "Noto Sans Armenian",
+    "Noto Sans Avestan",
+    "Noto Sans Balinese",
+    "Noto Sans Bamum",
+    "Noto Sans Bassa Vah",
+    "Noto Sans Batak",
+    "Noto Sans Bengali",
+    "Noto Sans Bhaiksuki",
+    "Noto Sans Brahmi",
+    "Noto Sans Buginese",
+    "Noto Sans Buhid",
+    "Noto Sans CJK HK",
+    "Noto Sans CJK JP",
+    "Noto Sans CJK KR",
+    "Noto Sans CJK SC",
+    "Noto Sans CJK TC",
+    "Noto Sans CanAborig",
+    "Noto Sans Canadian Aboriginal",
+    "Noto Sans Carian",
+    "Noto Sans CaucAlban",
+    "Noto Sans Caucasian Albanian",
+    "Noto Sans Chakma",
+    "Noto Sans Cham",
+    "Noto Sans Cherokee",
+    "Noto Sans Coptic",
+    "Noto Sans Cuneiform",
+    "Noto Sans Cypriot",
+    "Noto Sans Deseret",
+    "Noto Sans Devanagari",
+    "Noto Sans Display",
+    "Noto Sans Duployan",
+    "Noto Sans EgyptHiero",
+    "Noto Sans Egyptian Hieroglyphs",
+    "Noto Sans Elbasan",
+    "Noto Sans Elymaic",
+    "Noto Sans Ethiopic",
+    "Noto Sans Georgian",
+    "Noto Sans Glagolitic",
+    "Noto Sans Gothic",
+    "Noto Sans Grantha",
+    "Noto Sans Gujarati",
+    "Noto Sans Gunjala Gondi",
+    "Noto Sans Gurmukhi",
+    "Noto Sans Hanifi Rohingya",
+    "Noto Sans Hanunoo",
+    "Noto Sans Hatran",
+    "Noto Sans Hebrew",
+    "Noto Sans ImpAramaic",
+    "Noto Sans Imperial Aramaic",
+    "Noto Sans Indic Siyaq Numbers",
+    "Noto Sans InsPahlavi",
+    "Noto Sans InsParthi",
+    "Noto Sans Inscriptional Pahlavi",
+    "Noto Sans Inscriptional Parthian",
+    "Noto Sans Javanese",
+    "Noto Sans Kaithi",
+    "Noto Sans Kannada",
+    "Noto Sans Kayah Li",
+    "Noto Sans Kharoshthi",
+    "Noto Sans Khmer",
+    "Noto Sans Khojki",
+    "Noto Sans Khudawadi",
+    "Noto Sans Lao",
+    "Noto Sans Lepcha",
+    "Noto Sans Limbu",
+    "Noto Sans Linear A",
+    "Noto Sans Linear B",
+    "Noto Sans Lisu",
+    "Noto Sans Lycian",
+    "Noto Sans Lydian",
+    "Noto Sans Mahajani",
+    "Noto Sans Malayalam",
+    "Noto Sans Mandaic",
+    "Noto Sans Manichaean",
+    "Noto Sans Marchen",
+    "Noto Sans Masaram Gondi",
+    "Noto Sans Math",
+    "Noto Sans Mayan Numerals",
+    "Noto Sans Medefaidrin",
+    "Noto Sans Meetei Mayek",
+    "Noto Sans Mende Kikakui",
+    "Noto Sans Meroitic",
+    "Noto Sans Miao",
+    "Noto Sans Modi",
+    "Noto Sans Mongolian",
+    "Noto Sans Mono",
+    "Noto Sans Mono CJK HK",
+    "Noto Sans Mono CJK JP",
+    "Noto Sans Mono CJK KR",
+    "Noto Sans Mono CJK SC",
+    "Noto Sans Mono CJK TC",
+    "Noto Sans Mro",
+    "Noto Sans Multani",
+    "Noto Sans Myanmar",
+    "Noto Sans NKo",
+    "Noto Sans Nabataean",
+    "Noto Sans New Tai Lue",
+    "Noto Sans Newa",
+    "Noto Sans Nushu",
+    "Noto Sans Ogham",
+    "Noto Sans Ol Chiki",
+    "Noto Sans Old Hungarian",
+    "Noto Sans Old Italic",
+    "Noto Sans Old North Arabian",
+    "Noto Sans Old Permic",
+    "Noto Sans Old Persian",
+    "Noto Sans Old Sogdian",
+    "Noto Sans Old South Arabian",
+    "Noto Sans Old Turkic",
+    "Noto Sans OldHung",
+    "Noto Sans OldNorArab",
+    "Noto Sans OldSouArab",
+    "Noto Sans Oriya",
+    "Noto Sans Osage",
+    "Noto Sans Osmanya",
+    "Noto Sans Pahawh Hmong",
+    "Noto Sans Palmyrene",
+    "Noto Sans Pau Cin Hau",
+    "Noto Sans PhagsPa",
+    "Noto Sans Phoenician",
+    "Noto Sans PsaPahlavi",
+    "Noto Sans Psalter Pahlavi",
+    "Noto Sans Rejang",
+    "Noto Sans Runic",
+    "Noto Sans Samaritan",
+    "Noto Sans Saurashtra",
+    "Noto Sans Sharada",
+    "Noto Sans Shavian",
+    "Noto Sans Siddham",
+    "Noto Sans SignWrit",
+    "Noto Sans SignWriting",
+    "Noto Sans Sinhala",
+    "Noto Sans Sogdian",
+    "Noto Sans Sora Sompeng",
+    "Noto Sans Soyombo",
+    "Noto Sans Sundanese",
+    "Noto Sans Syloti Nagri",
+    "Noto Sans Symbols",
+    "Noto Sans Symbols2",
+    "Noto Sans Syriac",
+    "Noto Sans Tagalog",
+    "Noto Sans Tagbanwa",
+    "Noto Sans Tai Le",
+    "Noto Sans Tai Tham",
+    "Noto Sans Tai Viet",
+    "Noto Sans Takri",
+    "Noto Sans Tamil",
+    "Noto Sans Tamil Supplement",
+    "Noto Sans Telugu",
+    "Noto Sans Thaana",
+    "Noto Sans Thai",
+    "Noto Sans Tifinagh",
+    "Noto Sans Tifinagh APT",
+    "Noto Sans Tifinagh Adrar",
+    "Noto Sans Tifinagh Agraw Imazighen",
+    "Noto Sans Tifinagh Ahaggar",
+    "Noto Sans Tifinagh Air",
+    "Noto Sans Tifinagh Azawagh",
+    "Noto Sans Tifinagh Ghat",
+    "Noto Sans Tifinagh Hawad",
+    "Noto Sans Tifinagh Rhissa Ixa",
+    "Noto Sans Tifinagh SIL",
+    "Noto Sans Tifinagh Tawellemmet",
+    "Noto Sans Tirhuta",
+    "Noto Sans Ugaritic",
+    "Noto Sans Vai",
+    "Noto Sans Wancho",
+    "Noto Sans Warang Citi",
+    "Noto Sans Yi",
+    "Noto Sans Zanabazar",
+    "Noto Sans Zanabazar Square",
+    "Noto Serif",
+    "Noto Serif Ahom",
+    "Noto Serif Armenian",
+    "Noto Serif Balinese",
+    "Noto Serif Bengali",
+    "Noto Serif CJK HK",
+    "Noto Serif CJK JP",
+    "Noto Serif CJK KR",
+    "Noto Serif CJK SC",
+    "Noto Serif CJK TC",
+    "Noto Serif Devanagari",
+    "Noto Serif Display",
+    "Noto Serif Dogra",
+    "Noto Serif Ethiopic",
+    "Noto Serif Georgian",
+    "Noto Serif Grantha",
+    "Noto Serif Gujarati",
+    "Noto Serif Gurmukhi",
+    "Noto Serif Hebrew",
+    "Noto Serif Hmong Nyiakeng",
+    "Noto Serif Kannada",
+    "Noto Serif Khmer",
+    "Noto Serif Khojki",
+    "Noto Serif Lao",
+    "Noto Serif Malayalam",
+    "Noto Serif Myanmar",
+    "Noto Serif Sinhala",
+    "Noto Serif Tamil",
+    "Noto Serif Tamil Slanted",
+    "Noto Serif Tangut",
+    "Noto Serif Telugu",
+    "Noto Serif Thai",
+    "Noto Serif Tibetan",
+    "Noto Serif Yezidi",
+    "Noto Traditional Nushu",
+    "P052",
+    "Standard Symbols PS",
+    "URW Bookman",
+    "URW Gothic",
+    "Ubuntu",
+    "Ubuntu Mono",
+    "Ubuntu Sans",
+    "Ubuntu Sans Mono",
+    "Z003"
+  ]
+}
