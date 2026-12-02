@@ -107,6 +107,8 @@ before(async () => {
     '--no-sandbox', '--no-first-run', '--no-default-browser-check',
     `--remote-debugging-port=${debuggerAddress.port}`, `--user-data-dir=${profile}`,
     '--auto-accept-this-tab-capture', '--autoplay-policy=no-user-gesture-required',
+    // A dark desktop, as on m5: pages must see Chrome's own color scheme.
+    '--force-dark-mode',
     'about:blank',
   ], { stdio: 'ignore' });
   let ready = false;
@@ -157,6 +159,8 @@ test('google joins each meeting from its own incognito window at the window size
     assert.equal(size.outerWidth, bounds.width);
     assert.equal(size.outerHeight, bounds.height);
     assert.equal(size.innerWidth, bounds.width);
+    // No media emulation either: Playwright would otherwise force a light color scheme.
+    assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), true, 'the page must see Chrome\'s own color scheme');
     // The stealth plugin's user agent override replaces Chrome's brands with stale ones.
     const brands = await page.evaluate(() => (navigator as unknown as { userAgentData: { brands: { brand: string }[] } }).userAgentData.brands.map(b => b.brand));
     assert.ok(!brands.includes(' Not A;Brand'), `Chrome's own brands must reach the page: ${brands.join(', ')}`);

@@ -209,9 +209,10 @@ async function createBrowserContext(url: string, correlationId: string, botType:
     : config.chromeUserDataDir && join(config.chromeUserDataDir, botType);
 
   if (cdpUrl && botType === 'google') {
-    // The sidecar presents one Windows Chrome (see Dockerfile.chrome-cdp). Use it as a
-    // person would: an incognito window at the window's own size, without page plugins
-    // or viewport emulation, both of which pages can tell apart from a regular Chrome.
+    // The sidecar is stock Linux Chrome set up like m5's (see Dockerfile.chrome-cdp). Use
+    // it as a person would: an incognito window at the window's own size, without page
+    // plugins or viewport and media emulation, which pages can tell apart from a regular
+    // Chrome. Playwright otherwise forces a light color scheme on every page.
     console.log(`${getCorrelationIdLog(correlationId)} Opening an incognito window in external Chrome`, { cdpUrl });
     const browser = await launchBrowserWithTimeout(
       async () => await plainChromium.connectOverCDP(cdpUrl),
@@ -220,6 +221,9 @@ async function createBrowserContext(url: string, correlationId: string, botType:
     );
     const context = await browser.newContext({
       viewport: null,
+      colorScheme: null,
+      reducedMotion: null,
+      forcedColors: null,
       ...(config.googleChromeStorageStatePath ? { storageState: config.googleChromeStorageStatePath } : {}),
     });
     externalBrowserContexts.add(context);
