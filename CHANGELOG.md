@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - N/A
 
 ### Fixed
-- N/A
+- Route the production WhisperX stages to the m5 GPU host from uvm.
 
 ### Security
 - N/A
