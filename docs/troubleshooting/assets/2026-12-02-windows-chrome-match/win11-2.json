@@ -1,0 +1,1409 @@
+{
+  "collectedAt": "2026-12-02T07:29:13.913Z",
+  "navigator": {
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "appVersion": "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "platform": "Win32",
+    "vendor": "Google Inc.",
+    "vendorSub": "",
+    "product": "Gecko",
+    "productSub": "20030107",
+    "language": "ko-KR",
+    "languages": [
+      "ko-KR",
+      "ko",
+      "en-US",
+      "en"
+    ],
+    "hardwareConcurrency": 4,
+    "deviceMemory": 8,
+    "maxTouchPoints": 0,
+    "webdriver": false,
+    "cookieEnabled": true,
+    "doNotTrack": null,
+    "pdfViewerEnabled": true,
+    "onLine": true,
+    "plugins": [
+      "PDF Viewer | internal-pdf-viewer | Portable Document Format",
+      "Chrome PDF Viewer | internal-pdf-viewer | Portable Document Format",
+      "Chromium PDF Viewer | internal-pdf-viewer | Portable Document Format",
+      "Microsoft Edge PDF Viewer | internal-pdf-viewer | Portable Document Format",
+      "WebKit built-in PDF | internal-pdf-viewer | Portable Document Format"
+    ],
+    "mimeTypes": [
+      "application/pdf | pdf | PDF Viewer",
+      "text/pdf | pdf | PDF Viewer"
+    ],
+    "connection": {
+      "effectiveType": "4g",
+      "rtt": 100,
+      "downlink": 1.55,
+      "saveData": false
+    },
+    "apis": [
+      "bluetooth",
+      "usb",
+      "hid",
+      "serial",
+      "gpu",
+      "xr",
+      "keyboard",
+      "wakeLock",
+      "ink",
+      "virtualKeyboard",
+      "windowControlsOverlay",
+      "scheduling",
+      "login",
+      "managed",
+      "getBattery",
+      "getInstalledRelatedApps"
+    ],
+    "windowChromeKeys": [
+      "app",
+      "csi",
+      "loadTimes"
+    ]
+  },
+  "clientHints": {
+    "brands": [
+      {
+        "brand": "Chromium",
+        "version": "158"
+      },
+      {
+        "brand": "Not.A/Brand",
+        "version": "24"
+      },
+      {
+        "brand": "Google Chrome",
+        "version": "158"
+      }
+    ],
+    "mobile": false,
+    "platform": "Windows",
+    "highEntropy": {
+      "architecture": "x86",
+      "bitness": "64",
+      "brands": [
+        {
+          "brand": "Chromium",
+          "version": "158"
+        },
+        {
+          "brand": "Not.A/Brand",
+          "version": "24"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "158"
+        }
+      ],
+      "formFactors": [
+        "Desktop"
+      ],
+      "fullVersionList": [
+        {
+          "brand": "Chromium",
+          "version": "158.0.8127.107"
+        },
+        {
+          "brand": "Not.A/Brand",
+          "version": "24.0.0.0"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "158.0.8127.107"
+        }
+      ],
+      "mobile": false,
+      "model": "",
+      "platform": "Windows",
+      "platformVersion": "19.0.0",
+      "uaFullVersion": "158.0.8127.107",
+      "wow64": false
+    }
+  },
+  "display": {
+    "screen": {
+      "width": 1853,
+      "height": 943,
+      "availWidth": 1853,
+      "availHeight": 895,
+      "availLeft": 0,
+      "availTop": 0,
+      "colorDepth": 24,
+      "pixelDepth": 24,
+      "orientation": "landscape-primary",
+      "isExtended": false
+    },
+    "window": {
+      "innerWidth": 1853,
+      "innerHeight": 808,
+      "outerWidth": 1853,
+      "outerHeight": 895,
+      "screenX": 0,
+      "screenY": 0,
+      "devicePixelRatio": 1,
+      "visualViewport": [
+        1853,
+        808,
+        1
+      ],
+      "historyLength": 2,
+      "visibilityState": "visible",
+      "hasFocus": true,
+      "bars": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "windowControlsOverlay": false,
+      "gamepads": 0
+    },
+    "media": {
+      "colorScheme": "light",
+      "reducedMotion": false,
+      "reducedTransparency": false,
+      "contrastMore": false,
+      "forcedColors": false,
+      "colorGamutP3": false,
+      "dynamicRangeHigh": false,
+      "pointerFine": true,
+      "hover": true,
+      "anyPointerCoarse": false,
+      "invertedColors": false,
+      "monochrome": false,
+      "displayModeBrowser": true
+    }
+  },
+  "css": {
+    "scrollbarWidth": 15,
+    "systemColors": {
+      "AccentColor": "rgb(0, 117, 255)",
+      "AccentColorText": "rgb(255, 255, 255)",
+      "ActiveText": "rgb(0, 102, 204)",
+      "ButtonFace": "rgb(240, 240, 240)",
+      "ButtonText": "rgb(0, 0, 0)",
+      "Canvas": "rgb(255, 255, 255)",
+      "CanvasText": "rgb(0, 0, 0)",
+      "Field": "rgb(255, 255, 255)",
+      "GrayText": "rgb(109, 109, 109)",
+      "Highlight": "rgb(0, 120, 212)",
+      "HighlightText": "rgb(255, 255, 255)",
+      "LinkText": "rgb(0, 102, 204)",
+      "Mark": "rgb(255, 255, 0)",
+      "VisitedText": "rgb(0, 102, 204)"
+    },
+    "systemFonts": {
+      "caption": "Arial 16px",
+      "icon": "Arial 16px",
+      "menu": "\"맑은 고딕\" 12px",
+      "message-box": "Arial 16px",
+      "small-caption": "\"맑은 고딕\" 12px",
+      "status-bar": "\"맑은 고딕\" 12px"
+    },
+    "bodyFont": "sans-serif"
+  },
+  "intl": {
+    "dateTimeFormat": {
+      "locale": "ko",
+      "calendar": "gregory",
+      "numberingSystem": "latn",
+      "timeZone": "Asia/Seoul",
+      "year": "numeric",
+      "month": "numeric",
+      "day": "numeric"
+    },
+    "numberFormatLocale": "ko",
+    "collatorLocale": "ko",
+    "timezoneOffsetJan": -540,
+    "timezoneOffsetJul": -540,
+    "dateToString": "Thu Jan 15 2026 21:34:56 GMT+0900 (한국 표준시)",
+    "toLocaleString": "2026. 1. 15. 오후 9:34:56",
+    "numberToLocaleString": "1,234,567.891",
+    "listFormat": "a, b 및 c"
+  },
+  "fonts": {
+    "genericSizes": {
+      "monospace": [
+        1575,
+        96
+      ],
+      "sans-serif": [
+        1880,
+        105
+      ],
+      "serif": [
+        1971,
+        104
+      ]
+    },
+    "windowsPresent": [
+      "Arial",
+      "Arial Black",
+      "Bahnschrift",
+      "Batang",
+      "Calibri",
+      "Cambria",
+      "Cambria Math",
+      "Candara",
+      "Comic Sans MS",
+      "Consolas",
+      "Constantia",
+      "Corbel",
+      "Courier New",
+      "Dotum",
+      "Ebrima",
+      "Franklin Gothic Medium",
+      "Gabriola",
+      "Gadugi",
+      "Georgia",
+      "Gulim",
+      "Gungsuh",
+      "Impact",
+      "Ink Free",
+      "Javanese Text",
+      "Leelawadee UI",
+      "Lucida Console",
+      "Lucida Sans Unicode",
+      "Malgun Gothic",
+      "Marlett",
+      "Microsoft Himalaya",
+      "Microsoft JhengHei",
+      "Microsoft New Tai Lue",
+      "Microsoft PhagsPa",
+      "Microsoft Sans Serif",
+      "Microsoft Tai Le",
+      "Microsoft YaHei",
+      "Microsoft Yi Baiti",
+      "MingLiU-ExtB",
+      "Mongolian Baiti",
+      "MS Gothic",
+      "MV Boli",
+      "Myanmar Text",
+      "Nirmala UI",
+      "Palatino Linotype",
+      "Segoe Fluent Icons",
+      "Segoe MDL2 Assets",
+      "Segoe Print",
+      "Segoe Script",
+      "Segoe UI",
+      "Segoe UI Emoji",
+      "Segoe UI Historic",
+      "Segoe UI Symbol",
+      "SimSun",
+      "Sylfaen",
+      "Symbol",
+      "Tahoma",
+      "Times New Roman",
+      "Trebuchet MS",
+      "Verdana",
+      "Webdings",
+      "Wingdings",
+      "Yu Gothic"
+    ],
+    "windowsMissing": [
+      "HoloLens MDL2 Assets",
+      "Segoe UI Variable",
+      "Sitka"
+    ],
+    "linuxPresent": []
+  },
+  "canvas": {
+    "textHash": "9685f96992d6d91d",
+    "geometryHash": "c32b2940d74ef02e",
+    "measureText": 236.970703125
+  },
+  "webgl": {
+    "available": true,
+    "vendor": "WebKit",
+    "renderer": "WebKit WebGL",
+    "version": "WebGL 1.0 (OpenGL ES 2.0 Chromium)",
+    "shadingLanguageVersion": "WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)",
+    "unmaskedVendor": "Google Inc. (Microsoft)",
+    "unmaskedRenderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "contextAttributes": {
+      "alpha": true,
+      "antialias": true,
+      "depth": true,
+      "desynchronized": false,
+      "failIfMajorPerformanceCaveat": false,
+      "powerPreference": "default",
+      "premultipliedAlpha": true,
+      "preserveDrawingBuffer": true,
+      "stencil": false,
+      "xrCompatible": false
+    },
+    "extensions": [
+      "ANGLE_instanced_arrays",
+      "EXT_blend_minmax",
+      "EXT_clip_control",
+      "EXT_color_buffer_half_float",
+      "EXT_depth_clamp",
+      "EXT_float_blend",
+      "EXT_frag_depth",
+      "EXT_polygon_offset_clamp",
+      "EXT_shader_texture_lod",
+      "EXT_texture_compression_bptc",
+      "EXT_texture_compression_rgtc",
+      "EXT_texture_filter_anisotropic",
+      "EXT_texture_mirror_clamp_to_edge",
+      "EXT_sRGB",
+      "KHR_parallel_shader_compile",
+      "OES_element_index_uint",
+      "OES_fbo_render_mipmap",
+      "OES_standard_derivatives",
+      "OES_texture_float",
+      "OES_texture_float_linear",
+      "OES_texture_half_float",
+      "OES_texture_half_float_linear",
+      "OES_vertex_array_object",
+      "WEBGL_blend_func_extended",
+      "WEBGL_color_buffer_float",
+      "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb",
+      "WEBGL_debug_renderer_info",
+      "WEBGL_debug_shaders",
+      "WEBGL_depth_texture",
+      "WEBGL_draw_buffers",
+      "WEBGL_lose_context",
+      "WEBGL_multi_draw",
+      "WEBGL_polygon_mode"
+    ],
+    "params": {
+      "ALIASED_POINT_SIZE_RANGE": [
+        1,
+        1024
+      ],
+      "ALIASED_LINE_WIDTH_RANGE": [
+        1,
+        1
+      ],
+      "MAX_TEXTURE_SIZE": 16384,
+      "MAX_VIEWPORT_DIMS": [
+        32767,
+        32767
+      ],
+      "SUBPIXEL_BITS": 4,
+      "RED_BITS": 8,
+      "GREEN_BITS": 8,
+      "BLUE_BITS": 8,
+      "ALPHA_BITS": 8,
+      "DEPTH_BITS": 24,
+      "STENCIL_BITS": 0,
+      "SAMPLE_BUFFERS": 1,
+      "SAMPLES": 4,
+      "MAX_VERTEX_ATTRIBS": 16,
+      "MAX_VERTEX_UNIFORM_VECTORS": 4096,
+      "MAX_VARYING_VECTORS": 30,
+      "MAX_COMBINED_TEXTURE_IMAGE_UNITS": 32,
+      "MAX_VERTEX_TEXTURE_IMAGE_UNITS": 16,
+      "MAX_TEXTURE_IMAGE_UNITS": 16,
+      "MAX_FRAGMENT_UNIFORM_VECTORS": 1024,
+      "MAX_CUBE_MAP_TEXTURE_SIZE": 16384,
+      "IMPLEMENTATION_COLOR_READ_TYPE": 5121,
+      "IMPLEMENTATION_COLOR_READ_FORMAT": 6408,
+      "MAX_RENDERBUFFER_SIZE": 16384,
+      "MAX_TEXTURE_MAX_ANISOTROPY_EXT": 16,
+      "MAX_DUAL_SOURCE_DRAW_BUFFERS_WEBGL": 1,
+      "MAX_COLOR_ATTACHMENTS_WEBGL": 8,
+      "MAX_DRAW_BUFFERS_WEBGL": 8
+    },
+    "enums": {
+      "ALIASED_POINT_SIZE_RANGE": 33901,
+      "ALIASED_LINE_WIDTH_RANGE": 33902,
+      "MAX_TEXTURE_SIZE": 3379,
+      "MAX_VIEWPORT_DIMS": 3386,
+      "SUBPIXEL_BITS": 3408,
+      "RED_BITS": 3410,
+      "GREEN_BITS": 3411,
+      "BLUE_BITS": 3412,
+      "ALPHA_BITS": 3413,
+      "DEPTH_BITS": 3414,
+      "STENCIL_BITS": 3415,
+      "SAMPLE_BUFFERS": 32936,
+      "SAMPLES": 32937,
+      "MAX_VERTEX_ATTRIBS": 34921,
+      "MAX_VERTEX_UNIFORM_VECTORS": 36347,
+      "MAX_VARYING_VECTORS": 36348,
+      "MAX_COMBINED_TEXTURE_IMAGE_UNITS": 35661,
+      "MAX_VERTEX_TEXTURE_IMAGE_UNITS": 35660,
+      "MAX_TEXTURE_IMAGE_UNITS": 34930,
+      "MAX_FRAGMENT_UNIFORM_VECTORS": 36349,
+      "MAX_CUBE_MAP_TEXTURE_SIZE": 34076,
+      "IMPLEMENTATION_COLOR_READ_TYPE": 35738,
+      "IMPLEMENTATION_COLOR_READ_FORMAT": 35739,
+      "MAX_RENDERBUFFER_SIZE": 34024,
+      "MAX_TEXTURE_MAX_ANISOTROPY_EXT": 34047,
+      "MAX_DUAL_SOURCE_DRAW_BUFFERS_WEBGL": 35068,
+      "MAX_COLOR_ATTACHMENTS_WEBGL": 36063,
+      "MAX_DRAW_BUFFERS_WEBGL": 34852
+    },
+    "precision": {
+      "VERTEX_SHADER.LOW_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.MEDIUM_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.HIGH_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.LOW_INT": [
+        31,
+        30,
+        0
+      ],
+      "VERTEX_SHADER.MEDIUM_INT": [
+        31,
+        30,
+        0
+      ],
+      "VERTEX_SHADER.HIGH_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.LOW_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.MEDIUM_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.HIGH_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.LOW_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.MEDIUM_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.HIGH_INT": [
+        31,
+        30,
+        0
+      ]
+    },
+    "imageHash": "d23d5f28f5e2109e"
+  },
+  "webgl2": {
+    "available": true,
+    "vendor": "WebKit",
+    "renderer": "WebKit WebGL",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "shadingLanguageVersion": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)",
+    "unmaskedVendor": "Google Inc. (Microsoft)",
+    "unmaskedRenderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "contextAttributes": {
+      "alpha": true,
+      "antialias": true,
+      "depth": true,
+      "desynchronized": false,
+      "failIfMajorPerformanceCaveat": false,
+      "powerPreference": "default",
+      "premultipliedAlpha": true,
+      "preserveDrawingBuffer": true,
+      "stencil": false,
+      "xrCompatible": false
+    },
+    "extensions": [
+      "EXT_clip_control",
+      "EXT_color_buffer_float",
+      "EXT_color_buffer_half_float",
+      "EXT_conservative_depth",
+      "EXT_depth_clamp",
+      "EXT_float_blend",
+      "EXT_polygon_offset_clamp",
+      "EXT_render_snorm",
+      "EXT_texture_compression_bptc",
+      "EXT_texture_compression_rgtc",
+      "EXT_texture_filter_anisotropic",
+      "EXT_texture_mirror_clamp_to_edge",
+      "EXT_texture_norm16",
+      "KHR_parallel_shader_compile",
+      "NV_shader_noperspective_interpolation",
+      "OES_draw_buffers_indexed",
+      "OES_sample_variables",
+      "OES_shader_multisample_interpolation",
+      "OES_texture_float_linear",
+      "OVR_multiview2",
+      "WEBGL_blend_func_extended",
+      "WEBGL_clip_cull_distance",
+      "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb",
+      "WEBGL_debug_renderer_info",
+      "WEBGL_debug_shaders",
+      "WEBGL_lose_context",
+      "WEBGL_multi_draw",
+      "WEBGL_polygon_mode",
+      "WEBGL_provoking_vertex",
+      "WEBGL_shader_pixel_local_storage",
+      "WEBGL_stencil_texturing"
+    ],
+    "params": {
+      "ALIASED_POINT_SIZE_RANGE": [
+        1,
+        1024
+      ],
+      "ALIASED_LINE_WIDTH_RANGE": [
+        1,
+        1
+      ],
+      "MAX_TEXTURE_SIZE": 16384,
+      "MAX_VIEWPORT_DIMS": [
+        32767,
+        32767
+      ],
+      "SUBPIXEL_BITS": 4,
+      "RED_BITS": 8,
+      "GREEN_BITS": 8,
+      "BLUE_BITS": 8,
+      "ALPHA_BITS": 8,
+      "DEPTH_BITS": 24,
+      "STENCIL_BITS": 0,
+      "SAMPLE_BUFFERS": 1,
+      "SAMPLES": 4,
+      "MAX_VERTEX_ATTRIBS": 16,
+      "MAX_VERTEX_UNIFORM_VECTORS": 4096,
+      "MAX_VARYING_VECTORS": 30,
+      "MAX_COMBINED_TEXTURE_IMAGE_UNITS": 32,
+      "MAX_VERTEX_TEXTURE_IMAGE_UNITS": 16,
+      "MAX_TEXTURE_IMAGE_UNITS": 16,
+      "MAX_FRAGMENT_UNIFORM_VECTORS": 1024,
+      "MAX_CUBE_MAP_TEXTURE_SIZE": 16384,
+      "IMPLEMENTATION_COLOR_READ_TYPE": 5121,
+      "IMPLEMENTATION_COLOR_READ_FORMAT": 6408,
+      "MAX_RENDERBUFFER_SIZE": 16384,
+      "MAX_3D_TEXTURE_SIZE": 2048,
+      "MAX_ELEMENTS_VERTICES": 2147483647,
+      "MAX_ELEMENTS_INDICES": 2147483647,
+      "MAX_TEXTURE_LOD_BIAS": 2,
+      "MAX_DRAW_BUFFERS": 8,
+      "MAX_FRAGMENT_UNIFORM_COMPONENTS": 4096,
+      "MAX_VERTEX_UNIFORM_COMPONENTS": 16384,
+      "MAX_ARRAY_TEXTURE_LAYERS": 2048,
+      "MIN_PROGRAM_TEXEL_OFFSET": -8,
+      "MAX_PROGRAM_TEXEL_OFFSET": 7,
+      "MAX_VARYING_COMPONENTS": 120,
+      "MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS": 4,
+      "MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS": 120,
+      "MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS": 4,
+      "MAX_COLOR_ATTACHMENTS": 8,
+      "MAX_SAMPLES": 16,
+      "MAX_VERTEX_UNIFORM_BLOCKS": 12,
+      "MAX_FRAGMENT_UNIFORM_BLOCKS": 12,
+      "MAX_COMBINED_UNIFORM_BLOCKS": 24,
+      "MAX_UNIFORM_BUFFER_BINDINGS": 24,
+      "MAX_UNIFORM_BLOCK_SIZE": 65536,
+      "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS": 212992,
+      "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS": 200704,
+      "UNIFORM_BUFFER_OFFSET_ALIGNMENT": 256,
+      "MAX_VERTEX_OUTPUT_COMPONENTS": 120,
+      "MAX_FRAGMENT_INPUT_COMPONENTS": 120,
+      "MAX_SERVER_WAIT_TIMEOUT": 0,
+      "MAX_ELEMENT_INDEX": 4294967294,
+      "MAX_CLIENT_WAIT_TIMEOUT_WEBGL": 0,
+      "MAX_TEXTURE_MAX_ANISOTROPY_EXT": 16,
+      "MIN_FRAGMENT_INTERPOLATION_OFFSET_OES": -0.5,
+      "MAX_FRAGMENT_INTERPOLATION_OFFSET_OES": 0.4375,
+      "MAX_VIEWS_OVR": 4,
+      "MAX_DUAL_SOURCE_DRAW_BUFFERS_WEBGL": 1,
+      "MAX_CLIP_DISTANCES_WEBGL": 8,
+      "MAX_CULL_DISTANCES_WEBGL": 8,
+      "MAX_COMBINED_CLIP_AND_CULL_DISTANCES_WEBGL": 8,
+      "MAX_PIXEL_LOCAL_STORAGE_PLANES_WEBGL": 8,
+      "MAX_COMBINED_DRAW_BUFFERS_AND_PIXEL_LOCAL_STORAGE_PLANES_WEBGL": 16
+    },
+    "enums": {
+      "ALIASED_POINT_SIZE_RANGE": 33901,
+      "ALIASED_LINE_WIDTH_RANGE": 33902,
+      "MAX_TEXTURE_SIZE": 3379,
+      "MAX_VIEWPORT_DIMS": 3386,
+      "SUBPIXEL_BITS": 3408,
+      "RED_BITS": 3410,
+      "GREEN_BITS": 3411,
+      "BLUE_BITS": 3412,
+      "ALPHA_BITS": 3413,
+      "DEPTH_BITS": 3414,
+      "STENCIL_BITS": 3415,
+      "SAMPLE_BUFFERS": 32936,
+      "SAMPLES": 32937,
+      "MAX_VERTEX_ATTRIBS": 34921,
+      "MAX_VERTEX_UNIFORM_VECTORS": 36347,
+      "MAX_VARYING_VECTORS": 36348,
+      "MAX_COMBINED_TEXTURE_IMAGE_UNITS": 35661,
+      "MAX_VERTEX_TEXTURE_IMAGE_UNITS": 35660,
+      "MAX_TEXTURE_IMAGE_UNITS": 34930,
+      "MAX_FRAGMENT_UNIFORM_VECTORS": 36349,
+      "MAX_CUBE_MAP_TEXTURE_SIZE": 34076,
+      "IMPLEMENTATION_COLOR_READ_TYPE": 35738,
+      "IMPLEMENTATION_COLOR_READ_FORMAT": 35739,
+      "MAX_RENDERBUFFER_SIZE": 34024,
+      "MAX_3D_TEXTURE_SIZE": 32883,
+      "MAX_ELEMENTS_VERTICES": 33000,
+      "MAX_ELEMENTS_INDICES": 33001,
+      "MAX_TEXTURE_LOD_BIAS": 34045,
+      "MAX_DRAW_BUFFERS": 34852,
+      "MAX_FRAGMENT_UNIFORM_COMPONENTS": 35657,
+      "MAX_VERTEX_UNIFORM_COMPONENTS": 35658,
+      "MAX_ARRAY_TEXTURE_LAYERS": 35071,
+      "MIN_PROGRAM_TEXEL_OFFSET": 35076,
+      "MAX_PROGRAM_TEXEL_OFFSET": 35077,
+      "MAX_VARYING_COMPONENTS": 35659,
+      "MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS": 35968,
+      "MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS": 35978,
+      "MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS": 35979,
+      "MAX_COLOR_ATTACHMENTS": 36063,
+      "MAX_SAMPLES": 36183,
+      "MAX_VERTEX_UNIFORM_BLOCKS": 35371,
+      "MAX_FRAGMENT_UNIFORM_BLOCKS": 35373,
+      "MAX_COMBINED_UNIFORM_BLOCKS": 35374,
+      "MAX_UNIFORM_BUFFER_BINDINGS": 35375,
+      "MAX_UNIFORM_BLOCK_SIZE": 35376,
+      "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS": 35377,
+      "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS": 35379,
+      "UNIFORM_BUFFER_OFFSET_ALIGNMENT": 35380,
+      "MAX_VERTEX_OUTPUT_COMPONENTS": 37154,
+      "MAX_FRAGMENT_INPUT_COMPONENTS": 37157,
+      "MAX_SERVER_WAIT_TIMEOUT": 37137,
+      "MAX_ELEMENT_INDEX": 36203,
+      "MAX_CLIENT_WAIT_TIMEOUT_WEBGL": 37447,
+      "MAX_TEXTURE_MAX_ANISOTROPY_EXT": 34047,
+      "MIN_FRAGMENT_INTERPOLATION_OFFSET_OES": 36443,
+      "MAX_FRAGMENT_INTERPOLATION_OFFSET_OES": 36444,
+      "MAX_VIEWS_OVR": 38449,
+      "MAX_DUAL_SOURCE_DRAW_BUFFERS_WEBGL": 35068,
+      "MAX_CLIP_DISTANCES_WEBGL": 3378,
+      "MAX_CULL_DISTANCES_WEBGL": 33529,
+      "MAX_COMBINED_CLIP_AND_CULL_DISTANCES_WEBGL": 33530,
+      "MAX_PIXEL_LOCAL_STORAGE_PLANES_WEBGL": 38624,
+      "MAX_COMBINED_DRAW_BUFFERS_AND_PIXEL_LOCAL_STORAGE_PLANES_WEBGL": 38625
+    },
+    "precision": {
+      "VERTEX_SHADER.LOW_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.MEDIUM_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.HIGH_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.LOW_INT": [
+        31,
+        30,
+        0
+      ],
+      "VERTEX_SHADER.MEDIUM_INT": [
+        31,
+        30,
+        0
+      ],
+      "VERTEX_SHADER.HIGH_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.LOW_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.MEDIUM_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.HIGH_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.LOW_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.MEDIUM_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.HIGH_INT": [
+        31,
+        30,
+        0
+      ]
+    },
+    "imageHash": "d23d5f28f5e2109e"
+  },
+  "webgpu": {
+    "adapter": null
+  },
+  "audio": {
+    "offlineSum": 124.04347776696522,
+    "offlineHash": "28e9054b0bcf25a9",
+    "sampleRate": 48000,
+    "baseLatency": 0.01,
+    "outputLatency": 0,
+    "maxChannelCount": 2,
+    "state": "suspended",
+    "sinkId": ""
+  },
+  "media": {
+    "devices": [
+      {
+        "kind": "audioinput",
+        "hasDeviceId": false,
+        "label": "",
+        "hasGroupId": false
+      },
+      {
+        "kind": "audiooutput",
+        "hasDeviceId": false,
+        "label": "",
+        "hasGroupId": false
+      }
+    ],
+    "counts": {
+      "audioinput": 1,
+      "audiooutput": 1
+    },
+    "canPlay": {
+      "h264": "probably",
+      "hevc": "",
+      "vp9": "probably",
+      "av1": "probably",
+      "aac": "probably",
+      "opus": "probably"
+    },
+    "mse": {
+      "h264": true,
+      "hevc": false,
+      "vp9": true,
+      "av1": true,
+      "aac": true,
+      "opus": true
+    },
+    "decoding": {
+      "h264": [
+        true,
+        true,
+        false
+      ],
+      "vp9": [
+        true,
+        true,
+        false
+      ],
+      "av1": [
+        true,
+        true,
+        false
+      ],
+      "hevc": [
+        false,
+        false,
+        false
+      ]
+    },
+    "supportedConstraints": [
+      "aspectRatio",
+      "autoGainControl",
+      "brightness",
+      "channelCount",
+      "colorTemperature",
+      "contrast",
+      "deviceId",
+      "displaySurface",
+      "echoCancellation",
+      "exposureCompensation",
+      "exposureMode",
+      "exposureTime",
+      "facingMode",
+      "focusDistance",
+      "focusMode",
+      "frameRate",
+      "groupId",
+      "height",
+      "iso",
+      "latency",
+      "noiseSuppression",
+      "pan",
+      "pointsOfInterest",
+      "resizeMode",
+      "restrictOwnAudio",
+      "sampleRate",
+      "sampleSize",
+      "saturation",
+      "sharpness",
+      "suppressLocalAudioPlayback",
+      "tilt",
+      "torch",
+      "voiceIsolation",
+      "whiteBalanceMode",
+      "width",
+      "zoom"
+    ]
+  },
+  "permissions": {
+    "notificationPermission": "default",
+    "accelerometer": "granted",
+    "background-sync": "granted",
+    "camera": "prompt",
+    "clipboard-read": "prompt",
+    "clipboard-write": "granted",
+    "geolocation": "prompt",
+    "gyroscope": "granted",
+    "local-fonts": "prompt",
+    "magnetometer": "granted",
+    "microphone": "prompt",
+    "midi": "prompt",
+    "notifications": "prompt",
+    "payment-handler": "granted",
+    "persistent-storage": "prompt",
+    "screen-wake-lock": "granted",
+    "storage-access": "granted",
+    "window-management": "prompt",
+    "idle-detection": "prompt",
+    "display-capture": "prompt"
+  },
+  "voices": [
+    "Google Deutsch | de-DE | local=false | default=true",
+    "Google US English | en-US | local=false | default=false",
+    "Google UK English Female | en-GB | local=false | default=false",
+    "Google UK English Male | en-GB | local=false | default=false",
+    "Google español | es-ES | local=false | default=false",
+    "Google español de Estados Unidos | es-US | local=false | default=false",
+    "Google français | fr-FR | local=false | default=false",
+    "Google हिन्दी | hi-IN | local=false | default=false",
+    "Google Bahasa Indonesia | id-ID | local=false | default=false",
+    "Google italiano | it-IT | local=false | default=false",
+    "Google 日本語 | ja-JP | local=false | default=false",
+    "Google 한국의 | ko-KR | local=false | default=false",
+    "Google Nederlands | nl-NL | local=false | default=false",
+    "Google polski | pl-PL | local=false | default=false",
+    "Google português do Brasil | pt-BR | local=false | default=false",
+    "Google русский | ru-RU | local=false | default=false",
+    "Google 普通话（中国大陆） | zh-CN | local=false | default=false",
+    "Google 粤語（香港） | zh-HK | local=false | default=false",
+    "Google 國語（臺灣） | zh-TW | local=false | default=false"
+  ],
+  "webrtc": {
+    "candidates": [
+      "udp mdns typ host"
+    ],
+    "senderVideoCodecs": [
+      "video/VP8",
+      "video/rtx",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f",
+      "video/AV1 level-idx=5;profile=0;tier=0",
+      "video/VP9 profile-id=0",
+      "video/VP9 profile-id=2",
+      "video/red",
+      "video/ulpfec"
+    ],
+    "senderAudioCodecs": [
+      "audio/opus minptime=10;useinbandfec=1",
+      "audio/red",
+      "audio/G722",
+      "audio/PCMU",
+      "audio/PCMA",
+      "audio/CN",
+      "audio/telephone-event",
+      "audio/telephone-event"
+    ],
+    "receiverVideoCodecs": [
+      "video/VP8",
+      "video/rtx",
+      "video/VP9 profile-id=0",
+      "video/VP9 profile-id=2",
+      "video/VP9 profile-id=1",
+      "video/VP9 profile-id=3",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42e01f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d001f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=4d001f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=f4001f",
+      "video/H264 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=f4001f",
+      "video/AV1 level-idx=5;profile=0;tier=0",
+      "video/AV1 level-idx=5;profile=1;tier=0",
+      "video/red",
+      "video/ulpfec",
+      "video/flexfec-03 repair-window=10000000"
+    ]
+  },
+  "performance": {
+    "jsHeapSizeLimit": 4360241152,
+    "timerResolution": 0.1,
+    "storageQuota": {
+      "quota": 10737418240
+    },
+    "battery": {
+      "charging": true,
+      "level": 1,
+      "chargingTime": 0,
+      "dischargingTime": null
+    },
+    "keyboardLayout": "qwzy;'[`"
+  },
+  "worker": {
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "platform": "Win32",
+    "languages": [
+      "ko-KR",
+      "ko",
+      "en-US",
+      "en"
+    ],
+    "hardwareConcurrency": 4,
+    "deviceMemory": 8,
+    "uaPlatform": "Windows",
+    "highEntropy": {
+      "architecture": "x86",
+      "bitness": "64",
+      "brands": [
+        {
+          "brand": "Chromium",
+          "version": "158"
+        },
+        {
+          "brand": "Not.A/Brand",
+          "version": "24"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "158"
+        }
+      ],
+      "fullVersionList": [
+        {
+          "brand": "Chromium",
+          "version": "158.0.8127.107"
+        },
+        {
+          "brand": "Not.A/Brand",
+          "version": "24.0.0.0"
+        },
+        {
+          "brand": "Google Chrome",
+          "version": "158.0.8127.107"
+        }
+      ],
+      "mobile": false,
+      "platform": "Windows",
+      "platformVersion": "19.0.0"
+    },
+    "timeZone": "Asia/Seoul",
+    "webgl": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  },
+  "iframe": {
+    "blank": {
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+      "platform": "Win32",
+      "uaPlatform": "Windows",
+      "webglRenderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+    },
+    "srcdoc": {
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+      "platform": "Win32",
+      "uaPlatform": "Windows",
+      "webglRenderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+    }
+  },
+  "natives": {
+    "getParameter": [
+      "getParameter",
+      1,
+      "function getParameter() { [native code] }"
+    ],
+    "toDataURL": true,
+    "query": true,
+    "getVoices": true,
+    "enumerateDevices": true,
+    "fnToString": true,
+    "hardwareConcurrencyGetter": true,
+    "platformGetter": [
+      "get platform",
+      0,
+      "function get platform() { [native code] }"
+    ],
+    "toStringOfToString": "function toString() { [native code] }",
+    "navigatorOwnProps": []
+  },
+  "headersAfterAcceptCH": [
+    [
+      "Host",
+      "127.0.0.1:18900"
+    ],
+    [
+      "Connection",
+      "keep-alive"
+    ],
+    [
+      "Pragma",
+      "no-cache"
+    ],
+    [
+      "Cache-Control",
+      "no-cache"
+    ],
+    [
+      "sec-ch-ua-full-version-list",
+      "\"Chromium\";v=\"158.0.8127.107\", \"Not.A/Brand\";v=\"24.0.0.0\", \"Google Chrome\";v=\"158.0.8127.107\""
+    ],
+    [
+      "sec-ch-ua-platform",
+      "\"Windows\""
+    ],
+    [
+      "viewport-width",
+      "1853"
+    ],
+    [
+      "device-memory",
+      "8"
+    ],
+    [
+      "sec-ch-ua",
+      "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""
+    ],
+    [
+      "sec-ch-dpr",
+      "1"
+    ],
+    [
+      "sec-ch-ua-model",
+      "\"\""
+    ],
+    [
+      "sec-ch-ua-mobile",
+      "?0"
+    ],
+    [
+      "sec-ch-ua-form-factors",
+      "\"Desktop\""
+    ],
+    [
+      "sec-ch-ua-bitness",
+      "\"64\""
+    ],
+    [
+      "sec-ch-ua-wow64",
+      "?0"
+    ],
+    [
+      "sec-ch-ua-arch",
+      "\"x86\""
+    ],
+    [
+      "sec-ch-ua-full-version",
+      "\"158.0.8127.107\""
+    ],
+    [
+      "sec-ch-viewport-width",
+      "1853"
+    ],
+    [
+      "downlink",
+      "1.55"
+    ],
+    [
+      "sec-ch-viewport-height",
+      "808"
+    ],
+    [
+      "ect",
+      "4g"
+    ],
+    [
+      "sec-ch-device-memory",
+      "8"
+    ],
+    [
+      "sec-ch-prefers-reduced-motion",
+      "no-preference"
+    ],
+    [
+      "dpr",
+      "1"
+    ],
+    [
+      "sec-ch-prefers-color-scheme",
+      "light"
+    ],
+    [
+      "User-Agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+    ],
+    [
+      "rtt",
+      "100"
+    ],
+    [
+      "sec-ch-ua-platform-version",
+      "\"19.0.0\""
+    ],
+    [
+      "Accept",
+      "*/*"
+    ],
+    [
+      "Sec-Fetch-Site",
+      "same-origin"
+    ],
+    [
+      "Sec-Fetch-Mode",
+      "cors"
+    ],
+    [
+      "Sec-Fetch-Dest",
+      "empty"
+    ],
+    [
+      "Referer",
+      "http://127.0.0.1:18900/?label=win11-2-final"
+    ],
+    [
+      "Accept-Encoding",
+      "gzip, deflate, br, zstd"
+    ],
+    [
+      "Accept-Language",
+      "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"
+    ]
+  ],
+  "headersInitial": [
+    [
+      "Host",
+      "127.0.0.1:18900"
+    ],
+    [
+      "Connection",
+      "keep-alive"
+    ],
+    [
+      "Pragma",
+      "no-cache"
+    ],
+    [
+      "Cache-Control",
+      "no-cache"
+    ],
+    [
+      "sec-ch-ua-full-version-list",
+      "\"Chromium\";v=\"158.0.8127.107\", \"Not.A/Brand\";v=\"24.0.0.0\", \"Google Chrome\";v=\"158.0.8127.107\""
+    ],
+    [
+      "sec-ch-ua-platform",
+      "\"Windows\""
+    ],
+    [
+      "viewport-width",
+      "1853"
+    ],
+    [
+      "device-memory",
+      "8"
+    ],
+    [
+      "sec-ch-ua",
+      "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""
+    ],
+    [
+      "sec-ch-dpr",
+      "1"
+    ],
+    [
+      "sec-ch-ua-model",
+      "\"\""
+    ],
+    [
+      "sec-ch-ua-mobile",
+      "?0"
+    ],
+    [
+      "sec-ch-ua-form-factors",
+      "\"Desktop\""
+    ],
+    [
+      "sec-ch-ua-bitness",
+      "\"64\""
+    ],
+    [
+      "sec-ch-ua-wow64",
+      "?0"
+    ],
+    [
+      "sec-ch-ua-arch",
+      "\"x86\""
+    ],
+    [
+      "sec-ch-ua-full-version",
+      "\"158.0.8127.107\""
+    ],
+    [
+      "sec-ch-viewport-width",
+      "1853"
+    ],
+    [
+      "downlink",
+      "1.55"
+    ],
+    [
+      "sec-ch-viewport-height",
+      "808"
+    ],
+    [
+      "ect",
+      "4g"
+    ],
+    [
+      "sec-ch-device-memory",
+      "8"
+    ],
+    [
+      "sec-ch-prefers-reduced-motion",
+      "no-preference"
+    ],
+    [
+      "dpr",
+      "1"
+    ],
+    [
+      "sec-ch-prefers-color-scheme",
+      "light"
+    ],
+    [
+      "User-Agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+    ],
+    [
+      "rtt",
+      "100"
+    ],
+    [
+      "sec-ch-ua-platform-version",
+      "\"19.0.0\""
+    ],
+    [
+      "Accept",
+      "*/*"
+    ],
+    [
+      "Sec-Fetch-Site",
+      "same-origin"
+    ],
+    [
+      "Sec-Fetch-Mode",
+      "cors"
+    ],
+    [
+      "Sec-Fetch-Dest",
+      "empty"
+    ],
+    [
+      "Referer",
+      "http://127.0.0.1:18900/?label=win11-2-final"
+    ],
+    [
+      "Accept-Encoding",
+      "gzip, deflate, br, zstd"
+    ],
+    [
+      "Accept-Language",
+      "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"
+    ]
+  ],
+  "headersNavigation": [
+    [
+      "Host",
+      "127.0.0.1:18900"
+    ],
+    [
+      "Connection",
+      "keep-alive"
+    ],
+    [
+      "sec-ch-ua",
+      "\"Chromium\";v=\"158\", \"Not.A/Brand\";v=\"24\", \"Google Chrome\";v=\"158\""
+    ],
+    [
+      "sec-ch-ua-mobile",
+      "?0"
+    ],
+    [
+      "sec-ch-ua-platform",
+      "\"Windows\""
+    ],
+    [
+      "Upgrade-Insecure-Requests",
+      "1"
+    ],
+    [
+      "User-Agent",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+    ],
+    [
+      "Accept",
+      "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+    ],
+    [
+      "Sec-Fetch-Site",
+      "none"
+    ],
+    [
+      "Sec-Fetch-Mode",
+      "navigate"
+    ],
+    [
+      "Sec-Fetch-User",
+      "?1"
+    ],
+    [
+      "Sec-Fetch-Dest",
+      "document"
+    ],
+    [
+      "Accept-Encoding",
+      "gzip, deflate, br, zstd"
+    ],
+    [
+      "Accept-Language",
+      "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"
+    ]
+  ]
+}

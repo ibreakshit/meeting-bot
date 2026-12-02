@@ -9,10 +9,11 @@ import { closeBotBrowser } from '../lib/chromium';
 import { GoogleMeetBot } from './GoogleMeetBot';
 import { JoinParams } from './AbstractMeetBot';
 import { BotStatus } from '../types';
+import { WaitingAtLobbyRetryError } from '../error';
 
 interface MeetFixtureBot {
   page: Page;
-  joinMeeting(params: JoinParams & { pushState(status: BotStatus): void }): Promise<void>;
+  joinMeeting(params: JoinParams & { pushState(status: BotStatus): void; scheduledEnd?: number }): Promise<void>;
   recordMeetingPage(): Promise<void>;
   dismissPostJoinPrompts(): Promise<void>;
 }
@@ -116,37 +117,62 @@ for (const scenario of [
   { name: 'signed-in guests dismiss the microphone permission prompt', anonymous: false, devicePrompt: true, admissionPrompt: false },
   { name: 'admitted guests complete the Gemini join confirmation before recording', anonymous: false, devicePrompt: false, admissionPrompt: true },
   { name: 'anonymous guests continue as guest before naming themselves', anonymous: true, devicePrompt: false, admissionPrompt: false, guestChooser: true },
-  { name: 'anonymous guests click the German join button', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Teilnahme erbitten' },
+  { name: 'Korean guests dismiss the device prompt and sign-in tip before asking to join', anonymous: true, devicePrompt: true, admissionPrompt: true, guestChooser: true, signInTip: true, korean: true, joinText: '참여 요청' },
+  { name: 'Korean guests dismiss a device prompt that takes focus while they type their name', anonymous: true, devicePrompt: 'while typing', admissionPrompt: false, korean: true, joinText: '참여 요청' },
+  { name: 'Korean guests recognize the call by its leave button once admitted', anonymous: true, devicePrompt: false, admissionPrompt: false, korean: true, joinText: '참여 요청', koreanCall: true },
+  { name: 'guests can submit when Meet adds device status to the join accessible name', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Ask to join', joinAccessibleName: 'Ask to join without microphone & camera' },
+  { name: 'anonymous guests activate the German join button', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Teilnahme erbitten' },
 ]) test(scenario.name, { timeout: 20_000 }, async t => {
   const params = await startMeetFixture(t, `<!doctype html><body>
       <div>signed-in-guest@example.com</div><h1>Ready to join?</h1>
       <input type="text" hidden aria-label="Search">
-      ${scenario.guestChooser ? '<button id="guest" onclick="this.remove(); document.querySelector(\'#prejoin\').hidden = false">Continue as guest</button><div id="prejoin" hidden>' : '<div>'}
-      ${scenario.anonymous ? '<label>Your name <input type="text" id="guest-name"></label>' : ''}
-      ${scenario.devicePrompt ? '<div id="device-prompt" role="dialog"><button onclick="this.parentElement.remove()">Continue without microphone</button></div>' : ''}
+      ${scenario.guestChooser ? `<button id="guest" onclick="this.remove(); document.querySelector(\'#prejoin\').hidden = false">${scenario.korean ? '게스트로 계속' : 'Continue as guest'}</button><div id="prejoin" hidden>` : '<div>'}
+      ${scenario.anonymous ? `<label>${scenario.korean ? '이름이 무엇인가요?' : 'Your name'} <input type="text" id="guest-name"></label>` : ''}
+      ${scenario.devicePrompt === true ? `<div id="device-prompt" role="dialog"><button onclick="document.body.dataset.unexpectedActivation = 'true'">Use microphone</button><button onclick="this.parentElement.remove()">${scenario.korean ? '마이크 없이 계속' : 'Continue without microphone'}</button></div>` : ''}
       <button hidden>Ask to join</button>
       <button id="other" onclick="document.body.dataset.unexpectedActivation = 'true'">Other ways to join</button>
-      <button id="join">${scenario.joinText ?? 'Ask to join anyway'}</button></div>
-      ${scenario.signInTip ? '<aside id="tip"><p>Sign in with your Google account</p><button onclick="this.parentElement.remove()">Got it</button></aside>' : ''}
+      <button ${scenario.anonymous ? 'disabled' : ''} id="join" ${scenario.joinAccessibleName ? `aria-label="${scenario.joinAccessibleName}"` : ''}>${scenario.joinText ?? 'Ask to join anyway'}</button></div>
+      ${scenario.signInTip ? `<aside id="tip"><p>${scenario.korean ? 'Google 계정으로 로그인' : 'Sign in with your Google account'}</p><button onclick="this.parentElement.remove()">${scenario.korean ? '확인' : 'Got it'}</button></aside>` : ''}
       <script>
-      let mouseMoves = 0;
-      document.addEventListener('mousemove', () => mouseMoves++, true);
+      let pointerEvents = 0;
+      for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel']) {
+        document.addEventListener(type, () => pointerEvents++, true);
+      }
+      document.querySelector('#guest-name')?.addEventListener('input', event => {
+        document.querySelector('#join').disabled = !event.target.value;
+      });
+      if (${JSON.stringify(scenario.devicePrompt)} === 'while typing') {
+        // Meet can open its device prompt seconds after load and focus its first button.
+        document.querySelector('#guest-name').addEventListener('input', () => setTimeout(() => {
+          const prompt = document.createElement('div');
+          prompt.id = 'device-prompt';
+          prompt.setAttribute('role', 'dialog');
+          prompt.innerHTML = '<button>마이크 사용</button><button>마이크 없이 계속</button>';
+          prompt.firstChild.onclick = () => { document.body.dataset.unexpectedActivation = 'true'; };
+          prompt.lastChild.onclick = () => prompt.remove();
+          document.body.append(prompt);
+          prompt.firstChild.focus();
+        }, 0), { once: true });
+      }
       document.addEventListener('click', event => {
         if (['join', 'confirm'].includes(event.target.id)) {
           document.body.dataset[event.target.id + 'Activation'] = JSON.stringify({
-            trusted: event.isTrusted, detail: event.detail, mouseMoves,
+            trusted: event.isTrusted, detail: event.detail, pointerEvents,
           });
         }
       }, true);
       const enterCall = () => {
         document.body.dataset.admitted = 'true';
-        document.body.innerHTML = '<button aria-label="People - 2 joined">People</button><button aria-label="Leave call">Leave call</button>';
+        // Korean guests see no People button, only the leave button.
+        document.body.innerHTML = ${JSON.stringify(scenario.koreanCall
+    ? '<button aria-label="통화에서 나가기">call_end</button>'
+    : '<button aria-label="People - 2 joined">People</button><button aria-label="Leave call">Leave call</button>')};
       };
       document.querySelector('#join').onclick = () => {
         if (document.querySelector('#device-prompt, #tip')) return;
         document.body.dataset.guestName = document.querySelector('#guest-name')?.value || '';
         if (${scenario.admissionPrompt}) {
-          document.body.innerHTML = '<p>Please wait until a meeting host brings you into the call</p><button aria-label="Leave call">Leave call</button><div role="dialog">Gemini is taking notes<button id="confirm">Join now</button></div>';
+          document.body.innerHTML = '<p>Please wait until a meeting host brings you into the call</p><button aria-label="Leave call">Leave call</button><div role="dialog">Gemini is taking notes<button id="confirm">${scenario.korean ? '지금 참여' : 'Join now'}</button></div>';
           document.querySelector('#confirm').onclick = enterCall;
         } else enterCall();
       };</script>
@@ -160,14 +186,14 @@ for (const scenario of [
     for (const button of scenario.admissionPrompt ? ['join', 'confirm'] : ['join']) {
       const activation = JSON.parse(await page.locator('body').getAttribute(`data-${button}-activation`) ?? '{}');
       assert.equal(activation.trusted, true, `${button} must receive a trusted activation`);
-      assert.equal(activation.detail, 1, `${button} must be activated with a mouse click`);
-      assert.ok(activation.mouseMoves > 5, `${button} must be reached along a cursor path`);
+      assert.equal(activation.detail, 0, `${button} must be activated by keyboard`);
+      assert.equal(activation.pointerEvents, 0, `no pointer input may occur before ${button}`);
     }
   };
   bot.dismissPostJoinPrompts = () => Promise.resolve();
   const states: BotStatus[] = [];
   try {
-    await bot.joinMeeting({ ...params, pushState: status => states.push(status) });
+    await bot.joinMeeting({ ...params, ...(scenario.joinAccessibleName ? { scheduledEnd: Date.now() + 8000 } : {}), pushState: status => states.push(status) });
     assert.deepEqual(states, ['joined', 'finished']);
     assert.equal(await bot.page.locator('body').getAttribute('data-guest-name'), scenario.anonymous ? 'Meeting assistant' : '');
   } finally {
@@ -199,3 +225,26 @@ for (const stage of ['pre-join', 'lobby'] as const) {
     }
   });
 }
+
+test('an unreachable join control logs focus and leaves the attempt retryable', { timeout: 10_000 }, async t => {
+  const params = await startMeetFixture(t, `<!doctype html><body>
+    <button>Other ways to join</button>
+    <button tabindex="-1" onclick="document.body.dataset.submitted = 'yes'">Join now</button>
+  </body>`);
+  const logger = createLogger({ transports: [new transports.Console({ silent: true })] });
+  const entries: Array<{ message?: string; url?: string; bodyText?: string; focused?: unknown }> = [];
+  logger.on('data', entry => entries.push(entry));
+  const bot = new GoogleMeetBot(logger, 'unreachable-join-control') as unknown as MeetFixtureBot;
+  try {
+    await assert.rejects(bot.joinMeeting({ ...params, pushState: () => assert.fail('The bot must not join') }),
+      error => error instanceof WaitingAtLobbyRetryError && error.retryable);
+
+    const failure = entries.find(entry => entry.message === 'Google Meet keyboard step failed');
+    assert.equal(failure?.url, params.url);
+    assert.match(failure?.bodyText ?? '', /Other ways to join/);
+    assert.ok(failure && Object.prototype.hasOwnProperty.call(failure, 'focused'));
+    assert.equal(await bot.page.locator('body').getAttribute('data-submitted'), null);
+  } finally {
+    await closeBotBrowser(bot.page);
+  }
+});

@@ -1,4 +1,4 @@
-import { Browser, BrowserContext, Page } from 'playwright';
+import { Browser, BrowserContext, Page, chromium as plainChromium } from 'playwright';
 import { chromium } from 'playwright-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import { join } from 'node:path';
@@ -13,6 +13,8 @@ chromium.use(stealthPlugin);
 export type BotType = 'microsoft' | 'google' | 'zoom';
 
 const externalBrowserContexts = new WeakSet<BrowserContext>();
+// Contexts this worker created in the sidecar for one meeting and must dispose of.
+const meetingOnlyContexts = new WeakSet<BrowserContext>();
 
 export function isExternalBrowserContext(context?: BrowserContext | null): boolean {
   return Boolean(context && externalBrowserContexts.has(context));
@@ -24,6 +26,7 @@ export async function closeBotBrowser(page?: Page): Promise<void> {
   const browser = context.browser();
   // Disconnecting CDP alone leaves the meeting running in the persistent tab.
   if (isExternalBrowserContext(context) && !page.isClosed()) await page.close();
+  if (meetingOnlyContexts.has(context)) await context.close().catch(() => undefined);
   if (browser?.isConnected()) await browser.close();
   else if (!page.isClosed()) await context.close();
 }
@@ -205,6 +208,27 @@ async function createBrowserContext(url: string, correlationId: string, botType:
     ? config.googleChromeUserDataDir
     : config.chromeUserDataDir && join(config.chromeUserDataDir, botType);
 
+  if (cdpUrl && botType === 'google') {
+    // The sidecar presents one Windows Chrome (see Dockerfile.chrome-cdp). Use it as a
+    // person would: an incognito window at the window's own size, without page plugins
+    // or viewport emulation, both of which pages can tell apart from a regular Chrome.
+    console.log(`${getCorrelationIdLog(correlationId)} Opening an incognito window in external Chrome`, { cdpUrl });
+    const browser = await launchBrowserWithTimeout(
+      async () => await plainChromium.connectOverCDP(cdpUrl),
+      60000,
+      correlationId
+    );
+    const context = await browser.newContext({
+      viewport: null,
+      ...(config.googleChromeStorageStatePath ? { storageState: config.googleChromeStorageStatePath } : {}),
+    });
+    externalBrowserContexts.add(context);
+    meetingOnlyContexts.add(context);
+    const page = await context.newPage();
+    attachBrowserErrorHandlers(browser, context, page, correlationId);
+    return page;
+  }
+
   if (cdpUrl) {
     console.log(`${getCorrelationIdLog(correlationId)} Connecting ${botType} bot to external Chrome`, {
       cdpUrl,
@@ -217,12 +241,7 @@ async function createBrowserContext(url: string, correlationId: string, botType:
     );
 
     const profileContext = browser.contexts()[0];
-    const context = profileContext ?? await browser.newContext({
-      ...contextOptions,
-      ...(botType === 'google' && config.googleChromeStorageStatePath ? {
-        storageState: config.googleChromeStorageStatePath,
-      } : {}),
-    });
+    const context = profileContext ?? await browser.newContext(contextOptions);
     externalBrowserContexts.add(context);
     // playwright-extra binds page plugins only for new contexts. Bind the existing
     // CDP context too, preserving its cookies and storage across meeting jobs.
