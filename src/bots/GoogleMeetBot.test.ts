@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer, Server } from 'node:http';
 import { test, TestContext } from 'node:test';
+import timers from 'node:timers/promises';
 import { chromium, Page } from 'playwright';
 import { createLogger, transports } from 'winston';
 import config from '../config';
@@ -23,9 +24,13 @@ async function listen(server: Server): Promise<number> {
   return address.port;
 }
 
-async function startMeetFixture(t: TestContext, html: string): Promise<JoinParams> {
-  const fixture = createServer((_request, response) => {
-    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+async function startMeetFixture(t: TestContext, html: string | (() => string)): Promise<JoinParams> {
+  const fixture = createServer((request, response) => {
+    if (request.method === 'PATCH') {
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"success":true}');
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(typeof html === 'string' ? html : html());
   });
   const fixturePort = await listen(fixture);
   t.after(() => new Promise<void>(resolve => {
@@ -41,9 +46,11 @@ async function startMeetFixture(t: TestContext, html: string): Promise<JoinParam
 
   const previousUrl = config.chromeCdpUrl;
   const previousJoinWait = config.joinWaitTime;
+  const previousAuthUrl = config.authBaseUrlV2;
   config.chromeCdpUrl = `http://127.0.0.1:${cdpPort}`;
   config.joinWaitTime = 0.1;
-  t.after(() => { config.chromeCdpUrl = previousUrl; config.joinWaitTime = previousJoinWait; });
+  config.authBaseUrlV2 = `http://127.0.0.1:${fixturePort}`;
+  t.after(() => { config.chromeCdpUrl = previousUrl; config.joinWaitTime = previousJoinWait; config.authBaseUrlV2 = previousAuthUrl; });
 
   return {
     url: `http://127.0.0.1:${fixturePort}/meet.google.com/join-fixture`, name: 'Meeting assistant',
@@ -51,6 +58,56 @@ async function startMeetFixture(t: TestContext, html: string): Promise<JoinParam
     uploader: {} as JoinParams['uploader'],
   };
 }
+
+test('repeated Meet blocks keep the job alive through ten minutes after calendar start', { timeout: 30_000 }, async t => {
+  const attempts: number[] = [];
+  const params = await startMeetFixture(t, () => {
+    attempts.push(Date.now());
+    return '<h1>You can’t join this video call</h1>';
+  });
+  let now = Date.parse('2026-12-01T11:58:00+09:00');
+  const scheduledStart = now + 120_000;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(timers, 'setTimeout', async (delay: number) => { now += delay; });
+  const bot = new GoogleMeetBot(createLogger({ silent: true }), 'scheduled-block-regression');
+  const job = { ...params, scheduledStart, scheduledEnd: scheduledStart + 3_600_000 };
+
+  await assert.rejects(bot.join(job), { name: 'GoogleMeetJoinBlockedError' });
+  assert.ok(now >= scheduledStart + 600_000, 'a blocked job must survive through the retry window');
+  assert.ok(attempts.some(at => at >= scheduledStart + 540_000), 'the bot should still try near the end of the window');
+  assert.ok(attempts.slice(1).every((at, index) => at - attempts[index] >= 60_000), 'attempts must be spaced by at least a minute');
+});
+
+for (const message of ['Someone in the call denied your request to join', 'This video call has ended']) {
+  test(`a previous block does not retry after Meet says "${message}"`, { timeout: 10_000 }, async t => {
+    let attempts = 0;
+    const params = await startMeetFixture(t, () => {
+      attempts++;
+      return attempts === 1 ? '<h1>You can’t join this video call</h1>' : `<h1>${message}</h1>`;
+    });
+    const wait = t.mock.method(timers, 'setTimeout', async () => undefined);
+    const bot = new GoogleMeetBot(createLogger({ silent: true }), 'terminal-meet-regression');
+    await assert.rejects(bot.join(params), { retryable: false });
+    assert.equal(wait.mock.callCount(), 1);
+    assert.equal(attempts, 2);
+  });
+}
+
+test('a scheduled meeting end cuts short the Google Meet retry window', { timeout: 10_000 }, async t => {
+  let attempts = 0;
+  const params = await startMeetFixture(t, () => {
+    attempts++;
+    return '<h1>You can’t join this video call</h1>';
+  });
+  let now = Date.now();
+  const scheduledEnd = now + 70_000;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(timers, 'setTimeout', async (delay: number) => { now += delay; });
+  const bot = new GoogleMeetBot(createLogger({ silent: true }), 'scheduled-end-regression');
+  await assert.rejects(bot.join({ ...params, scheduledStart: now - 60_000, scheduledEnd }), { retryable: false });
+  assert.equal(now, scheduledEnd);
+  assert.equal(attempts, 2);
+});
 
 for (const scenario of [
   { name: 'signed-in guests join without a name field', anonymous: false, devicePrompt: false, admissionPrompt: false },
