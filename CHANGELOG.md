@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recording functionality with duration limits
 
 ### Changed
-- N/A
+- Google Meet admission uses the keyboard for guest prompts, name entry, and joining.
 
 ### Deprecated
 - N/A
