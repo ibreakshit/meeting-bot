@@ -54,8 +54,8 @@ test('Chrome sidecar with a persistent profile recovers after graceful restarts 
 
   // SIGKILL leaves the writable container filesystem intact, as an abrupt reboot does.
   for (let restart = 0; restart < 3; restart++) {
-    // A previous X server's PID can now belong to PID 1 in the restarted container.
-    docker('exec', container, 'bash', '-c', 'echo 1 > /tmp/.X99-lock');
+    // A previous compositor's PID can now belong to PID 1 in the restarted container.
+    docker('exec', container, 'bash', '-c', 'echo 1 > /run/user/1001/wayland-0.lock');
     docker('kill', '--signal', 'KILL', container);
     docker('start', container);
     await waitForChrome(container);
@@ -63,7 +63,7 @@ test('Chrome sidecar with a persistent profile recovers after graceful restarts 
   assert.equal(docker('exec', container, 'cat', '/tmp/chrome-profile/restart-test'), 'preserved');
 
   // A failed display must terminate the sidecar so Docker's restart policy can recover it.
-  docker('exec', container, 'pkill', '-x', 'Xvfb');
+  docker('exec', container, 'pkill', '-x', 'mutter');
   docker('wait', container);
   docker('start', container);
   await waitForChrome(container);
@@ -99,13 +99,13 @@ test('Chrome sidecar keeps meeting pages clickable when they try to launch a des
   assert.equal(await page.locator('body').getAttribute('data-clicked'), 'yes', 'a protocol launch prompt must not swallow page clicks');
 });
 
-test('Chrome sidecar presents one Windows Chrome to pages, frames, workers and service workers', { timeout: 90_000 }, async t => {
+test('Chrome sidecar presents m5\'s stock Linux Chrome to pages, frames, workers and service workers', { timeout: 90_000 }, async t => {
   const container = `meeting-bot-chrome-identity-test-${randomUUID()}`;
   t.after(() => { docker('rm', '--force', container); });
   docker('run', '--detach', '--name', container, '--shm-size', '1g', '--publish', '127.0.0.1::9223',
     '--mount', `type=bind,source=${resolve('scripts/start-chrome-cdp.sh')},target=/usr/local/bin/start-chrome-cdp,readonly`, image);
   await waitForChrome(container);
-  // Each start gets a fresh profile, as a temporary Windows Chrome profile would.
+  // Each start gets a new, empty profile, as in m5's reference run.
   docker('exec', container, 'bash', '-c', 'echo stale > /tmp/chrome-session/restart-test');
   docker('restart', '--time', '10', container);
   await waitForChrome(container);
@@ -114,7 +114,8 @@ test('Chrome sidecar presents one Windows Chrome to pages, frames, workers and s
   const port = docker('port', container, '9223/tcp').split('\n')[0].split(':').pop();
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: null });
+  // As the worker opens it: no viewport or media emulation.
+  const context = await browser.newContext({ viewport: null, colorScheme: null, reducedMotion: null, forcedColors: null });
   const page = await context.newPage();
   let headers: Record<string, string> = {};
   await page.route('https://identity.example/**', async route => {
@@ -122,10 +123,12 @@ test('Chrome sidecar presents one Windows Chrome to pages, frames, workers and s
     await route.fulfill({ contentType: 'text/html', body: `<!doctype html>
       <script>
         const read = () => ({ userAgent: navigator.userAgent, platform: navigator.platform, uaPlatform: navigator.userAgentData.platform,
-          cores: navigator.hardwareConcurrency, language: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-        window.identity = { page: read() };
-        const gl = document.createElement('canvas').getContext('webgl');
-        window.identity.renderer = gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
+          cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, languages: navigator.languages,
+          locale: Intl.DateTimeFormat().resolvedOptions().locale, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+        window.identity = { page: read(), doNotTrack: navigator.doNotTrack, webgl: !!document.createElement('canvas').getContext('webgl'),
+          screen: [screen.width, screen.height, screen.availWidth, screen.availHeight],
+          media: ['(prefers-color-scheme: dark)', '(pointer: fine)', '(hover: hover)'].map(query => matchMedia(query).matches) };
+        navigator.mediaDevices.enumerateDevices().then((devices) => { window.identity.devices = devices.map((device) => device.kind); });
         const worker = new Worker(URL.createObjectURL(new Blob([\`const read = \${read}; postMessage(read());\`])));
         worker.onmessage = (event) => { window.identity.worker = event.data; };
       </script>
@@ -134,20 +137,29 @@ test('Chrome sidecar presents one Windows Chrome to pages, frames, workers and s
   await page.goto('https://identity.example/');
   const identity = await page.waitForFunction(() => {
     const value = (window as any).identity;
-    return value && value.worker && value.frame && value;
+    return value && value.worker && value.frame && value.devices && value;
   }, null, { timeout: 15_000 }).then(handle => handle.jsonValue());
 
-  const windows = { userAgent: identity.page.userAgent, platform: 'Win32' };
-  assert.match(identity.page.userAgent, /\(Windows NT 10\.0; Win64; x64\)/);
-  assert.deepEqual(identity.page, { ...windows, uaPlatform: 'Windows', cores: 4, language: 'ko-KR', timeZone: 'Asia/Seoul' });
+  const linux = { userAgent: identity.page.userAgent, platform: 'Linux x86_64' };
+  assert.match(identity.page.userAgent, /^Mozilla\/5\.0 \(X11; Linux x86_64\) .* Chrome\/158\.0\.0\.0 Safari\/537\.36$/);
+  assert.deepEqual(identity.page, { ...linux, uaPlatform: 'Linux', cores: 32, memory: 32, languages: ['en-US', 'en'],
+    locale: 'en-US', timeZone: 'Asia/Seoul' });
   assert.deepEqual(identity.worker, identity.page);
-  assert.deepEqual(identity.frame, windows);
-  assert.match(identity.renderer, /Direct3D11/);
-  assert.equal(headers['sec-ch-ua-platform'], '"Windows"');
+  assert.deepEqual(identity.frame, linux);
+  assert.equal(identity.doNotTrack, null);
+  assert.deepEqual(identity.screen, [1920, 1080, 1920, 1080]);
+  // Chrome's own first window size on m5's screen, measured once the window is shown.
+  await page.waitForFunction(() => outerWidth > 0);
+  assert.deepEqual(await page.evaluate(() => [outerWidth, outerHeight, innerWidth]), [945, 1060, 921]);
+  assert.deepEqual(identity.media, [true, true, true], 'dark appearance and a mouse, as on m5');
+  assert.equal(identity.webgl, false, 'hardware acceleration off, as in m5\'s reference run');
+  assert.deepEqual(identity.devices, ['audiooutput'], 'a speaker and no microphone or camera, as on m5');
+  assert.equal(headers['sec-ch-ua-platform'], '"Linux"');
   assert.equal(headers['user-agent'], identity.page.userAgent);
+  assert.equal(headers['dnt'], undefined);
 
-  // A service worker answers no DevTools command until it runs, and fixes its user agent
-  // when it starts. Serve one from the sidecar's own localhost, a secure origin.
+  // Service workers run outside the page and must report the same Chrome. Serve one
+  // from the sidecar's own localhost, a secure origin.
   docker('exec', container, 'bash', '-c', `mkdir -p /tmp/sw-fixture && cd /tmp/sw-fixture &&
     echo "<script>navigator.serviceWorker.onmessage = (event) => { window.sw = event.data; };
       navigator.serviceWorker.register('sw.js');</script>" > index.html &&
@@ -164,12 +176,11 @@ test('Chrome sidecar presents one Windows Chrome to pages, frames, workers and s
     }
     assert.fail('the service worker fixture did not start');
   })();
-  assert.deepEqual(serviceWorker, { userAgent: identity.page.userAgent, platform: 'Win32', uaPlatform: 'Windows' });
-  assert.equal(docker('inspect', '--format', '{{.State.Running}}', container), 'true');
+  assert.deepEqual(serviceWorker, { ...linux, uaPlatform: 'Linux' });
   await browser.close();
 
-  // Without the identity agent new pages would start as Linux Chrome: the sidecar must stop.
-  docker('exec', container, 'pkill', '-f', 'windows-identity');
+  // Without its mouse the session would no longer match m5: the sidecar must stop.
+  docker('exec', container, 'pkill', '-f', 'virtual-pointer');
   docker('wait', container);
   assert.equal(docker('inspect', '--format', '{{.State.Running}}', container), 'false');
 });

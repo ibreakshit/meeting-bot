@@ -39,10 +39,6 @@ x-chrome: &chrome
     dockerfile: Dockerfile.chrome-cdp
   restart: unless-stopped
   shm_size: "1gb"
-  # Windows' initial IP TTL and TCP options without timestamps, as remote servers see them.
-  sysctls:
-    net.ipv4.ip_default_ttl: 128
-    net.ipv4.tcp_timestamps: 0
   expose:
     - "9223"
   healthcheck:

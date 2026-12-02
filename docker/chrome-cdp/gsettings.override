@@ -1,0 +1,21 @@
+# m5's GNOME appearance, input source and font rendering settings.
+[org.gnome.desktop.interface]
+color-scheme='prefer-dark'
+gtk-theme='Yaru-dark'
+icon-theme='Yaru-dark'
+cursor-theme='Adwaita'
+cursor-size=24
+font-name='Adwaita Sans 11'
+document-font-name='Adwaita Sans 12'
+monospace-font-name='Ubuntu Sans Mono 11'
+font-antialiasing='grayscale'
+font-hinting='slight'
+font-rgba-order='rgb'
+text-scaling-factor=1.0
+accent-color='orange'
+
+[org.gnome.desktop.input-sources]
+sources=[('xkb', 'kr')]
+
+[org.gnome.desktop.wm.preferences]
+button-layout='appmenu:close'

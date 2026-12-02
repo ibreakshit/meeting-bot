@@ -1,16 +1,7 @@
-# Windows fonts are licensed with Windows and are not in this repository. Build with
-#   docker build --build-context windows-fonts=/path/to/copy/of/C/Windows/Fonts ...
-# (the *.ttf, *.ttc and *.otf files of the Windows machine the sidecar should match).
-FROM scratch AS windows-fonts
-
-FROM debian:bookworm-slim AS windows-font-metrics
-RUN apt-get update && \
-  apt-get install -y --no-install-recommends python3-fonttools && \
-  rm -rf /var/lib/apt/lists/*
-COPY --from=windows-fonts / /tmp/windows-fonts/
-COPY docker/chrome-cdp/windows-font-metrics.py /usr/local/bin/windows-font-metrics
-RUN python3 /usr/local/bin/windows-font-metrics /tmp/windows-fonts /tmp/fonts
-
+# The sidecar is stock Google Chrome on the same Ubuntu desktop stack as m5, the Linux
+# machine whose Chrome Meet admitted: Ubuntu 26.04, a GNOME (mutter) Wayland session
+# with its desktop portal, PulseAudio, Ubuntu's font packages and fontconfig rules, and
+# m5's Chrome build. See docs/troubleshooting/2026-12-02-m5-linux-chrome-match.md.
 FROM debian:bookworm-slim AS sysinfo-shim
 RUN apt-get update && \
   apt-get install -y --no-install-recommends gcc libc6-dev && \
@@ -18,77 +9,68 @@ RUN apt-get update && \
 COPY docker/chrome-cdp/sysinfo-shim.c /tmp/sysinfo-shim.c
 RUN gcc -shared -fPIC -O2 -Wall -Werror -o /tmp/libsysinfo-shim.so /tmp/sysinfo-shim.c -ldl
 
-FROM debian:bookworm-slim
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
+# m5's Chrome build. Google's repository serves only the current stable release, so a
+# build fails once it moves on; pass a newer CHROME_VERSION after re-measuring m5.
+ARG CHROME_VERSION=158.0.8127.107-1
 
+# The font packages and fontconfig rules (language-selector-common) installed on m5.
 RUN apt-get update && \
   apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
+    dbus-daemon \
     dumb-init \
-    ffmpeg \
+    fontconfig \
+    fonts-dejavu-core \
+    fonts-dejavu-mono \
+    fonts-droid-fallback \
     fonts-liberation \
+    fonts-liberation-sans-narrow \
+    fonts-noto-cjk \
+    fonts-noto-color-emoji \
+    fonts-noto-core \
+    fonts-noto-mono \
+    fonts-ubuntu \
+    fonts-urw-base35 \
     gnupg \
-    libasound2 \
-    libatk-bridge2.0-0 \
-    libatk1.0-0 \
-    libcups2 \
-    libdbus-1-3 \
-    libdrm2 \
-    libgbm1 \
-    libgtk-3-0 \
-    libnss3 \
-    libu2f-udev \
-    libvulkan1 \
-    libx11-xcb1 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxext6 \
-    libxfixes3 \
-    libxkbcommon0 \
-    libxrandr2 \
-    libxshmfence1 \
-    libxss1 \
-    libxtst6 \
+    language-selector-common \
+    libglib2.0-bin \
+    locales \
+    mutter \
     nginx \
     pulseaudio \
-    python3 \
-    python3-websockets \
+    python3-gi \
     tzdata \
     wget \
-    x11-utils \
-    xdg-utils \
-    xvfb && \
+    xdg-desktop-portal \
+    xdg-desktop-portal-gtk && \
   wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-linux-signing-key.gpg && \
   echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-linux-signing-key.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list && \
   apt-get update && \
-  apt-get install -y --no-install-recommends google-chrome-stable && \
+  apt-get install -y --no-install-recommends "google-chrome-stable=${CHROME_VERSION}" && \
+  sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen && \
+  locale-gen && \
   rm -rf /var/lib/apt/lists/*
 
-# The sidecar presents the Windows reference machine's fonts and no Linux fonts.
-# Fontconfig's metric aliases and Latin family classes would make Chrome answer to
-# Liberation family names with Arial, Times New Roman and Courier New; Windows does not.
-COPY --from=windows-font-metrics /tmp/fonts/ /usr/share/fonts/windows/
-RUN rm -rf /usr/share/fonts/truetype /usr/share/fonts/opentype /usr/share/fonts/type1 \
-    /etc/fonts/conf.d/30-metric-aliases.conf /etc/fonts/conf.d/45-latin.conf && \
-  fc-cache -f
-
-# Reference machine audio: 48 kHz output and one microphone input.
-RUN sed -i 's/^; *default-sample-rate = .*/default-sample-rate = 48000/' /etc/pulse/daemon.conf && \
-  grep -q '^default-sample-rate = 48000' /etc/pulse/daemon.conf && \
-  printf 'load-module module-null-source source_name=microphone rate=48000\nset-default-source microphone\n' >> /etc/pulse/default.pa
+# m5's desktop: US English, Seoul time, dark GNOME appearance, 48 kHz audio output and
+# no microphone or camera.
+ENV LANG=en_US.UTF-8 \
+  TZ=Asia/Seoul
+COPY docker/chrome-cdp/gsettings.override /usr/share/glib-2.0/schemas/90_chrome-cdp.gschema.override
+RUN glib-compile-schemas /usr/share/glib-2.0/schemas && \
+  sed -i 's/^; *default-sample-rate = .*/default-sample-rate = 48000/' /etc/pulse/daemon.conf && \
+  grep -q '^default-sample-rate = 48000' /etc/pulse/daemon.conf
 
 COPY --from=sysinfo-shim /tmp/libsysinfo-shim.so /usr/local/lib/libsysinfo-shim.so
-COPY docker/chrome-cdp/windows-identity.py /usr/local/bin/windows-identity
-COPY docker/chrome-cdp/preferences.json docker/chrome-cdp/windows-webgl.json /etc/chrome-cdp/
-RUN chmod 755 /usr/local/bin/windows-identity
+COPY --chmod=755 docker/chrome-cdp/virtual-pointer.py /usr/local/bin/virtual-pointer
 
 RUN groupadd -g 1001 chrome && \
   useradd -m -d /home/chrome -u 1001 -g chrome chrome && \
-  mkdir -p /tmp/.X11-unix /tmp/chrome-profile /run/user/1001 && \
+  mkdir -p /tmp/chrome-profile /run/user/1001 && \
   chown -R chrome:chrome /tmp/chrome-profile /run/user/1001 && \
-  chmod 1777 /tmp/.X11-unix && \
   chmod 700 /run/user/1001
 
 # Meeting pages launch desktop apps (zoommtg://, msteams://) on load. Without this policy
