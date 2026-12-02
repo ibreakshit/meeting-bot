@@ -4,6 +4,26 @@ const points = (text: string) => Array.from(text);
 // Protect digits plus explicit English and Korean number words. Other language
 // semantics still require the model-quality acceptance gate.
 const protectedContent = (text: string) => text.match(/\p{N}+(?:[.,:]\p{N}+)*|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|no|not|never|cannot|[a-z]+n['’]t|without)\b|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열|않\p{L}*|없\p{L}*|못\p{L}*|안(?=\s)/giu) || [];
+function locateSourceQuote(text: string, patch: CorrectionPatch): CorrectionPatch | string {
+  const source = points(text);
+  const quote = points(patch.original);
+  if (!quote.length) return 'Source quote mismatch';
+
+  const matchesAt = (start: number) => quote.every((point, offset) => source[start + offset] === point);
+  let first = -1;
+  for (let index = source.indexOf(quote[0]); index !== -1; index = source.indexOf(quote[0], index + 1)) {
+    if (!matchesAt(index)) continue;
+    if (first !== -1) {
+      // An exact code-point range can disambiguate repeated quotes.
+      if (Number.isSafeInteger(patch.start) && patch.start >= 0
+        && patch.end === patch.start + quote.length && matchesAt(patch.start)) return patch;
+      return 'Ambiguous source quote';
+    }
+    first = index;
+  }
+  return first === -1 ? 'Source quote mismatch' : { ...patch, start: first, end: first + quote.length };
+}
+
 export function validateAndApplyCorrections(original: OriginalTranscript, proposals: CorrectionProposal[]): CorrectionResult {
   const result: CorrectionResult = { segments: structuredClone(original.segments), applied: [], rejected: [], unresolved: [] };
   const segments = new Map(original.segments.map(segment => [segment.id, segment]));
@@ -11,19 +31,23 @@ export function validateAndApplyCorrections(original: OriginalTranscript, propos
   const ids = new Set<string>();
   for (const proposal of proposals) {
     result.unresolved.push(...proposal.unresolved);
-    for (const patch of proposal.patches) {
-      const segment = segments.get(patch.segmentId);
+    for (const proposedPatch of proposal.patches) {
+      const segment = segments.get(proposedPatch.segmentId);
+      const located = proposal.sourceHash !== original.sourceHash ? 'Stale source hash'
+        : segment ? locateSourceQuote(segment.text, proposedPatch) : 'Unknown source segment';
+      if (typeof located === 'string') {
+        result.rejected.push({ patch: proposedPatch, reason: located });
+        continue;
+      }
+
+      const patch = located;
       let reason: string | undefined;
-      if (proposal.sourceHash !== original.sourceHash) reason = 'Stale source hash';
-      else if (!segment) reason = 'Unknown source segment';
-      else if (!Number.isSafeInteger(patch.start) || !Number.isSafeInteger(patch.end) || patch.start < 0 || patch.end <= patch.start || patch.end > points(segment.text).length) reason = 'Invalid source offsets';
-      else if (points(segment.text).slice(patch.start, patch.end).join('') !== patch.original) reason = 'Source quote mismatch';
-      else if (patch.replacement === patch.original) reason = 'Unchanged text';
+      if (patch.replacement === patch.original) reason = 'Unchanged text';
       else if (!patch.replacement.trim()) reason = 'Sentence removal or empty replacement';
       else if (!patch.evidence.length || patch.evidence.some(evidence => !evidence.quote || !segments.get(evidence.segmentId)?.text.includes(evidence.quote))) reason = 'Evidence quote mismatch';
       else if (proposal.owned && !proposal.owned.some(range => range.segmentId === patch.segmentId && patch.start >= range.start && patch.end <= range.end)) reason = 'Outside chunk ownership';
       else if (ids.has(patch.id)) reason = 'Duplicate patch ID';
-      if (reason) { result.rejected.push({ patch, reason }); continue; }
+      if (reason) { result.rejected.push({ patch: proposedPatch, reason }); continue; }
       ids.add(patch.id);
       const removedSentence = (patch.original.match(/[.!?。！？]/gu) || []).length > (patch.replacement.match(/[.!?。！？]/gu) || []).length;
       if (removedSentence || JSON.stringify(protectedContent(patch.original)) !== JSON.stringify(protectedContent(patch.replacement))) {
