@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fingerprint probe</title>
+<style>
+  body { font: 14px sans-serif; margin: 16px; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; }
+  #fontTest { position: absolute; left: -9999px; top: 0; font-size: 72px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1 id="status">Collecting...</h1>
+<span id="fontTest"></span>
+<pre id="out"></pre>
+<script>
+'use strict';
+
+// Fixed font sets. Each font is measured against three generic fallbacks; a font
+// counts as present when any of the three widths/heights differ from the fallback.
+const WINDOWS_FONTS = [
+  'Arial', 'Arial Black', 'Bahnschrift', 'Batang', 'Calibri', 'Cambria', 'Cambria Math',
+  'Candara', 'Comic Sans MS', 'Consolas', 'Constantia', 'Corbel', 'Courier New', 'Dotum',
+  'Ebrima', 'Franklin Gothic Medium', 'Gabriola', 'Gadugi', 'Georgia', 'Gulim', 'Gungsuh',
+  'HoloLens MDL2 Assets', 'Impact', 'Ink Free', 'Javanese Text', 'Leelawadee UI',
+  'Lucida Console', 'Lucida Sans Unicode', 'Malgun Gothic', 'Marlett', 'Microsoft Himalaya',
+  'Microsoft JhengHei', 'Microsoft New Tai Lue', 'Microsoft PhagsPa', 'Microsoft Sans Serif',
+  'Microsoft Tai Le', 'Microsoft YaHei', 'Microsoft Yi Baiti', 'MingLiU-ExtB',
+  'Mongolian Baiti', 'MS Gothic', 'MV Boli', 'Myanmar Text', 'Nirmala UI',
+  'Palatino Linotype', 'Segoe Fluent Icons', 'Segoe MDL2 Assets', 'Segoe Print',
+  'Segoe Script', 'Segoe UI', 'Segoe UI Emoji', 'Segoe UI Historic', 'Segoe UI Symbol',
+  'Segoe UI Variable', 'SimSun', 'Sitka', 'Sylfaen', 'Symbol', 'Tahoma', 'Times New Roman',
+  'Trebuchet MS', 'Verdana', 'Webdings', 'Wingdings', 'Yu Gothic',
+];
+const LINUX_FONTS = [
+  'Bitstream Vera Sans', 'Cantarell', 'DejaVu Sans', 'DejaVu Sans Mono', 'DejaVu Serif',
+  'Droid Sans', 'FreeMono', 'FreeSans', 'FreeSerif', 'Liberation Mono', 'Liberation Sans',
+  'Liberation Serif', 'NanumGothic', 'Nimbus Sans', 'Noto Color Emoji', 'Noto Mono',
+  'Noto Sans', 'Noto Sans CJK KR', 'Noto Serif', 'Ubuntu', 'Ubuntu Mono', 'UnDotum',
+];
+const PERMISSIONS = [
+  'accelerometer', 'background-sync', 'camera', 'clipboard-read', 'clipboard-write',
+  'geolocation', 'gyroscope', 'local-fonts', 'magnetometer', 'microphone', 'midi',
+  'notifications', 'payment-handler', 'persistent-storage', 'screen-wake-lock',
+  'storage-access', 'window-management', 'idle-detection', 'display-capture',
+];
+
+const withTimeout = (promise, ms, fallback) =>
+  Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(fallback), ms))]);
+
+async function sha256(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
+
+async function safe(fn) {
+  try { return await fn(); } catch (err) { return { error: String(err && err.message || err) }; }
+}
+
+function navigatorInfo() {
+  const n = navigator;
+  return {
+    userAgent: n.userAgent,
+    appVersion: n.appVersion,
+    platform: n.platform,
+    vendor: n.vendor,
+    vendorSub: n.vendorSub,
+    product: n.product,
+    productSub: n.productSub,
+    oscpu: n.oscpu,
+    language: n.language,
+    languages: n.languages,
+    hardwareConcurrency: n.hardwareConcurrency,
+    deviceMemory: n.deviceMemory,
+    maxTouchPoints: n.maxTouchPoints,
+    webdriver: n.webdriver,
+    cookieEnabled: n.cookieEnabled,
+    doNotTrack: n.doNotTrack,
+    pdfViewerEnabled: n.pdfViewerEnabled,
+    onLine: n.onLine,
+    plugins: Array.from(n.plugins).map((p) => `${p.name} | ${p.filename} | ${p.description}`),
+    mimeTypes: Array.from(n.mimeTypes).map((m) => `${m.type} | ${m.suffixes} | ${m.enabledPlugin && m.enabledPlugin.name}`),
+    connection: n.connection && {
+      effectiveType: n.connection.effectiveType,
+      rtt: n.connection.rtt,
+      downlink: n.connection.downlink,
+      saveData: n.connection.saveData,
+    },
+    apis: ['bluetooth', 'usb', 'hid', 'serial', 'gpu', 'xr', 'keyboard', 'wakeLock', 'ink', 'virtualKeyboard', 'windowControlsOverlay', 'scheduling', 'login', 'managed', 'getBattery', 'getInstalledRelatedApps']
+      .filter((name) => name in n),
+    windowChromeKeys: window.chrome ? Object.keys(window.chrome).sort() : null,
+  };
+}
+
+async function clientHints() {
+  const d = navigator.userAgentData;
+  if (!d) return null;
+  return {
+    brands: d.brands,
+    mobile: d.mobile,
+    platform: d.platform,
+    highEntropy: await d.getHighEntropyValues([
+      'architecture', 'bitness', 'brands', 'formFactors', 'fullVersionList', 'model',
+      'platformVersion', 'uaFullVersion', 'wow64',
+    ]),
+  };
+}
+
+function screenInfo() {
+  const s = screen;
+  const mq = (q) => matchMedia(q).matches;
+  return {
+    screen: {
+      width: s.width, height: s.height, availWidth: s.availWidth, availHeight: s.availHeight,
+      availLeft: s.availLeft, availTop: s.availTop, colorDepth: s.colorDepth, pixelDepth: s.pixelDepth,
+      orientation: s.orientation && s.orientation.type, isExtended: s.isExtended,
+    },
+    window: {
+      innerWidth: innerWidth, innerHeight: innerHeight, outerWidth: outerWidth, outerHeight: outerHeight,
+      screenX: screenX, screenY: screenY, devicePixelRatio: devicePixelRatio,
+      visualViewport: visualViewport && [visualViewport.width, visualViewport.height, visualViewport.scale],
+      historyLength: history.length,
+      visibilityState: document.visibilityState,
+      hasFocus: document.hasFocus(),
+      bars: ['locationbar', 'menubar', 'personalbar', 'scrollbars', 'statusbar', 'toolbar'].map((b) => window[b] && window[b].visible),
+      windowControlsOverlay: navigator.windowControlsOverlay && navigator.windowControlsOverlay.visible,
+      gamepads: navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(Boolean).length : null,
+    },
+    media: {
+      colorScheme: mq('(prefers-color-scheme: dark)') ? 'dark' : 'light',
+      reducedMotion: mq('(prefers-reduced-motion: reduce)'),
+      reducedTransparency: mq('(prefers-reduced-transparency: reduce)'),
+      contrastMore: mq('(prefers-contrast: more)'),
+      forcedColors: mq('(forced-colors: active)'),
+      colorGamutP3: mq('(color-gamut: p3)'),
+      dynamicRangeHigh: mq('(dynamic-range: high)'),
+      pointerFine: mq('(pointer: fine)'),
+      hover: mq('(hover: hover)'),
+      anyPointerCoarse: mq('(any-pointer: coarse)'),
+      invertedColors: mq('(inverted-colors: inverted)'),
+      monochrome: mq('(monochrome)'),
+      displayModeBrowser: mq('(display-mode: browser)'),
+    },
+  };
+}
+
+function cssInfo() {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'width:100px;height:100px;overflow:scroll;position:absolute;top:-999px';
+  document.body.appendChild(probe);
+  const scrollbarWidth = probe.offsetWidth - probe.clientWidth;
+  probe.remove();
+  const colorOf = (value) => {
+    const el = document.createElement('div');
+    el.style.color = value;
+    document.body.appendChild(el);
+    const color = getComputedStyle(el).color;
+    el.remove();
+    return color;
+  };
+  const systemColors = {};
+  for (const c of ['AccentColor', 'AccentColorText', 'ActiveText', 'ButtonFace', 'ButtonText', 'Canvas', 'CanvasText', 'Field', 'GrayText', 'Highlight', 'HighlightText', 'LinkText', 'Mark', 'VisitedText']) {
+    systemColors[c] = colorOf(c);
+  }
+  const fontOf = (generic) => {
+    const el = document.createElement('span');
+    el.style.font = generic;
+    document.body.appendChild(el);
+    const font = getComputedStyle(el).fontFamily + ' ' + getComputedStyle(el).fontSize;
+    el.remove();
+    return font;
+  };
+  return {
+    scrollbarWidth,
+    systemColors,
+    systemFonts: Object.fromEntries(['caption', 'icon', 'menu', 'message-box', 'small-caption', 'status-bar'].map((f) => [f, fontOf(f)])),
+    bodyFont: getComputedStyle(document.body).fontFamily,
+  };
+}
+
+function intlInfo() {
+  const dtf = Intl.DateTimeFormat().resolvedOptions();
+  const sample = new Date(Date.UTC(2026, 0, 15, 12, 34, 56));
+  return {
+    dateTimeFormat: dtf,
+    numberFormatLocale: Intl.NumberFormat().resolvedOptions().locale,
+    collatorLocale: Intl.Collator().resolvedOptions().locale,
+    timezoneOffsetJan: new Date(2026, 0, 1).getTimezoneOffset(),
+    timezoneOffsetJul: new Date(2026, 6, 1).getTimezoneOffset(),
+    dateToString: sample.toString(),
+    toLocaleString: sample.toLocaleString(),
+    numberToLocaleString: (1234567.891).toLocaleString(),
+    listFormat: new Intl.ListFormat().format(['a', 'b', 'c']),
+  };
+}
+
+function measureFonts() {
+  const el = document.getElementById('fontTest');
+  el.textContent = 'mmmmmmmmmmlli WwQq@#&% 한글테스트 ぁ漢字 \u{1F600}';
+  const bases = ['monospace', 'sans-serif', 'serif'];
+  const baseSize = {};
+  for (const b of bases) {
+    el.style.fontFamily = b;
+    baseSize[b] = [el.offsetWidth, el.offsetHeight];
+  }
+  const detect = (font) => bases.some((b) => {
+    el.style.fontFamily = `"${font}", ${b}`;
+    return el.offsetWidth !== baseSize[b][0] || el.offsetHeight !== baseSize[b][1];
+  });
+  return {
+    genericSizes: baseSize,
+    windowsPresent: WINDOWS_FONTS.filter(detect),
+    windowsMissing: WINDOWS_FONTS.filter((f) => !detect(f)),
+    linuxPresent: LINUX_FONTS.filter(detect),
+  };
+}
+
+async function canvasInfo() {
+  const c = document.createElement('canvas');
+  c.width = 400; c.height = 120;
+  const ctx = c.getContext('2d');
+  ctx.textBaseline = 'top';
+  ctx.font = '16px Arial';
+  ctx.fillStyle = '#f60';
+  ctx.fillRect(100, 1, 62, 20);
+  ctx.fillStyle = '#069';
+  ctx.fillText('Cwm fjordbank glyphs vext quiz, \u{1F603} 한글', 2, 15);
+  ctx.fillStyle = 'rgba(102, 204, 0, 0.7)';
+  ctx.font = '18px "Times New Roman"';
+  ctx.fillText('Cwm fjordbank glyphs vext quiz', 4, 45);
+  ctx.beginPath();
+  ctx.arc(300, 80, 30, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgb(200,10,120)';
+  ctx.stroke();
+  const geometry = document.createElement('canvas');
+  geometry.width = 120; geometry.height = 120;
+  const g = geometry.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 120, 120);
+  grad.addColorStop(0, 'red'); grad.addColorStop(1, 'blue');
+  g.fillStyle = grad;
+  g.beginPath(); g.moveTo(10, 10); g.bezierCurveTo(100, 0, 0, 120, 110, 110); g.fill();
+  return {
+    textHash: await sha256(c.toDataURL()),
+    geometryHash: await sha256(geometry.toDataURL()),
+    measureText: ctx.measureText('Cwm fjordbank glyphs vext quiz').width,
+  };
+}
+
+async function webglInfo(kind) {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  const gl = c.getContext(kind, { preserveDrawingBuffer: true });
+  if (!gl) return { available: false };
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const extensions = gl.getSupportedExtensions();
+  // Every static limit, including those of extensions once enabled. State values
+  // (bindings, viewport, blend mode) are left out: they change as a page draws.
+  const limitName = /^(MAX_|MIN_|ALIASED_|SUBPIXEL_BITS$|(RED|GREEN|BLUE|ALPHA|DEPTH|STENCIL)_BITS$|SAMPLES$|SAMPLE_BUFFERS$|UNIFORM_BUFFER_OFFSET_ALIGNMENT$|IMPLEMENTATION_COLOR_READ_(FORMAT|TYPE)$)/;
+  const params = {};
+  const enums = {};
+  const sweep = (source) => {
+    for (const name of Object.keys(Object.getPrototypeOf(source)).concat(Object.keys(source))) {
+      if (!limitName.test(name) || typeof source[name] !== 'number' || name in params) continue;
+      const v = gl.getParameter(source[name]);
+      gl.getError();
+      if (v === null) continue;
+      params[name] = v && typeof v === 'object' ? Array.from(v) : v;
+      enums[name] = source[name];
+    }
+  };
+  sweep(gl);
+  for (const name of extensions) {
+    const ext = gl.getExtension(name);
+    if (ext) sweep(ext);
+  }
+  const precision = {};
+  for (const shader of ['VERTEX_SHADER', 'FRAGMENT_SHADER']) {
+    for (const p of ['LOW_FLOAT', 'MEDIUM_FLOAT', 'HIGH_FLOAT', 'LOW_INT', 'MEDIUM_INT', 'HIGH_INT']) {
+      const f = gl.getShaderPrecisionFormat(gl[shader], gl[p]);
+      precision[`${shader}.${p}`] = [f.rangeMin, f.rangeMax, f.precision];
+    }
+  }
+  // Draw a gradient triangle and hash the pixels.
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs, 'attribute vec2 p;varying vec2 v;void main(){v=p;gl_Position=vec4(p,0.,1.);}');
+  gl.compileShader(vs);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs, 'precision mediump float;varying vec2 v;void main(){gl_FragColor=vec4(sin(v.x*7.3)*.5+.5,v.y*.5+.5,cos(v.x*v.y*11.)*.5+.5,1.);}');
+  gl.compileShader(fs);
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog); gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.9, -0.8, 0.85, -0.7, 0.1, 0.95]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  gl.clearColor(0.1, 0.2, 0.3, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const pixels = new Uint8Array(64 * 64 * 4);
+  gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  return {
+    available: true,
+    vendor: gl.getParameter(gl.VENDOR),
+    renderer: gl.getParameter(gl.RENDERER),
+    version: gl.getParameter(gl.VERSION),
+    shadingLanguageVersion: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+    unmaskedVendor: dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : null,
+    unmaskedRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
+    contextAttributes: gl.getContextAttributes(),
+    extensions,
+    params,
+    enums,
+    precision,
+    imageHash: await sha256(Array.from(pixels).join(',')),
+  };
+}
+
+async function webgpuInfo() {
+  if (!navigator.gpu) return null;
+  const adapter = await withTimeout(navigator.gpu.requestAdapter(), 3000, null);
+  if (!adapter) return { adapter: null };
+  const info = adapter.info || {};
+  return {
+    vendor: info.vendor, architecture: info.architecture, device: info.device, description: info.description,
+    isFallbackAdapter: adapter.isFallbackAdapter,
+    features: Array.from(adapter.features).sort(),
+    preferredCanvasFormat: navigator.gpu.getPreferredCanvasFormat(),
+  };
+}
+
+async function audioInfo() {
+  const ctx = new OfflineAudioContext(1, 44100, 44100);
+  const osc = ctx.createOscillator();
+  osc.type = 'triangle';
+  osc.frequency.value = 10000;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -50; comp.knee.value = 40; comp.ratio.value = 12;
+  comp.attack.value = 0; comp.release.value = 0.25;
+  osc.connect(comp); comp.connect(ctx.destination);
+  osc.start(0);
+  const buffer = await ctx.startRendering();
+  const data = buffer.getChannelData(0);
+  let sum = 0;
+  for (let i = 4500; i < 5000; i++) sum += Math.abs(data[i]);
+  const live = new AudioContext();
+  const result = {
+    offlineSum: sum,
+    offlineHash: await sha256(Array.from(data.slice(4500, 5000)).join(',')),
+    sampleRate: live.sampleRate,
+    baseLatency: live.baseLatency,
+    outputLatency: live.outputLatency,
+    maxChannelCount: live.destination.maxChannelCount,
+    state: live.state,
+    sinkId: live.sinkId,
+  };
+  await live.close();
+  return result;
+}
+
+async function mediaInfo() {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const video = document.createElement('video');
+  const types = {
+    h264: 'video/mp4; codecs="avc1.42E01E"', hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+    vp9: 'video/webm; codecs="vp9"', av1: 'video/mp4; codecs="av01.0.05M.08"',
+    aac: 'audio/mp4; codecs="mp4a.40.2"', opus: 'audio/webm; codecs="opus"',
+  };
+  const canPlay = {}; const mse = {};
+  for (const [k, t] of Object.entries(types)) {
+    canPlay[k] = video.canPlayType(t);
+    mse[k] = window.MediaSource ? MediaSource.isTypeSupported(t) : null;
+  }
+  const decoding = {};
+  for (const [k, contentType] of [['h264', 'video/mp4; codecs="avc1.640028"'], ['vp9', 'video/webm; codecs="vp09.00.10.08"'], ['av1', 'video/mp4; codecs="av01.0.08M.08"'], ['hevc', 'video/mp4; codecs="hvc1.1.6.L120.90"']]) {
+    decoding[k] = await safe(async () => {
+      const r = await navigator.mediaCapabilities.decodingInfo({ type: 'media-source', video: { contentType, width: 1920, height: 1080, bitrate: 5000000, framerate: 30 } });
+      return [r.supported, r.smooth, r.powerEfficient];
+    });
+  }
+  return {
+    devices: devices.map((d) => ({ kind: d.kind, hasDeviceId: !!d.deviceId, label: d.label, hasGroupId: !!d.groupId })),
+    counts: devices.reduce((acc, d) => ((acc[d.kind] = (acc[d.kind] || 0) + 1), acc), {}),
+    canPlay, mse, decoding,
+    supportedConstraints: Object.keys(navigator.mediaDevices.getSupportedConstraints()).sort(),
+  };
+}
+
+async function permissionsInfo() {
+  const out = { notificationPermission: window.Notification ? Notification.permission : null };
+  for (const name of PERMISSIONS) {
+    out[name] = await safe(async () => (await navigator.permissions.query({ name })).state);
+  }
+  return out;
+}
+
+async function voicesInfo() {
+  if (!window.speechSynthesis) return null;
+  let voices = speechSynthesis.getVoices();
+  if (!voices.length) {
+    voices = await withTimeout(new Promise((resolve) => {
+      speechSynthesis.addEventListener('voiceschanged', () => resolve(speechSynthesis.getVoices()), { once: true });
+    }), 3000, speechSynthesis.getVoices());
+  }
+  return voices.map((v) => `${v.name} | ${v.lang} | local=${v.localService} | default=${v.default}`);
+}
+
+async function webrtcInfo() {
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  const candidates = [];
+  pc.onicecandidate = (e) => { if (e.candidate) candidates.push(e.candidate.candidate); };
+  pc.createDataChannel('probe');
+  await pc.setLocalDescription(await pc.createOffer());
+  await withTimeout(new Promise((resolve) => {
+    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') resolve(); };
+  }), 3000);
+  pc.close();
+  const caps = (kind) => {
+    const c = RTCRtpSender.getCapabilities(kind);
+    return c ? c.codecs.map((x) => `${x.mimeType} ${x.sdpFmtpLine || ''}`.trim()) : null;
+  };
+  const recvCaps = (kind) => {
+    const c = RTCRtpReceiver.getCapabilities(kind);
+    return c ? c.codecs.map((x) => `${x.mimeType} ${x.sdpFmtpLine || ''}`.trim()) : null;
+  };
+  return {
+    // Only the shape of host candidates is kept: mDNS name vs raw IP, protocol and type.
+    candidates: candidates.map((c) => {
+      const parts = c.split(' ');
+      const addr = parts[4] || '';
+      return `${parts[2]} ${addr.endsWith('.local') ? 'mdns' : 'ip'} typ ${parts[7]}`;
+    }).sort(),
+    senderVideoCodecs: caps('video'),
+    senderAudioCodecs: caps('audio'),
+    receiverVideoCodecs: recvCaps('video'),
+  };
+}
+
+async function performanceInfo() {
+  const mem = performance.memory;
+  const storage = await safe(async () => {
+    const e = await navigator.storage.estimate();
+    return { quota: e.quota };
+  });
+  let minStep = Infinity; let last = performance.now();
+  for (let i = 0; i < 20000; i++) {
+    const t = performance.now();
+    if (t !== last) { minStep = Math.min(minStep, t - last); last = t; }
+  }
+  return {
+    jsHeapSizeLimit: mem && mem.jsHeapSizeLimit,
+    timerResolution: Math.round(minStep * 1e4) / 1e4,
+    storageQuota: storage,
+    battery: await safe(async () => {
+      if (!navigator.getBattery) return null;
+      const b = await navigator.getBattery();
+      return { charging: b.charging, level: b.level, chargingTime: b.chargingTime, dischargingTime: b.dischargingTime };
+    }),
+    keyboardLayout: await safe(async () => {
+      if (!navigator.keyboard) return null;
+      const map = await navigator.keyboard.getLayoutMap();
+      return ['KeyQ', 'KeyW', 'KeyZ', 'KeyY', 'Semicolon', 'Quote', 'BracketLeft', 'Backquote'].map((k) => map.get(k)).join('');
+    }),
+  };
+}
+
+async function workerInfo() {
+  const src = `self.onmessage = async () => {
+    const d = navigator.userAgentData;
+    postMessage({
+      userAgent: navigator.userAgent, platform: navigator.platform, languages: navigator.languages,
+      hardwareConcurrency: navigator.hardwareConcurrency, deviceMemory: navigator.deviceMemory,
+      uaPlatform: d && d.platform,
+      highEntropy: d && await d.getHighEntropyValues(['platformVersion', 'fullVersionList', 'architecture', 'bitness']),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      webgl: (() => { try { const gl = new OffscreenCanvas(1, 1).getContext('webgl'); if (!gl) return null; const e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); } catch (err) { return String(err); } })(),
+    });
+  };`;
+  const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+  const w = new Worker(url);
+  const result = await withTimeout(new Promise((resolve) => { w.onmessage = (e) => resolve(e.data); w.postMessage(0); }), 5000, { error: 'timeout' });
+  w.terminate();
+  return result;
+}
+
+async function iframeInfo() {
+  // Child documents get their own navigator and WebGL prototypes; both kinds must agree.
+  const read = (w) => {
+    const gl = w.document.createElement('canvas').getContext('webgl');
+    const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    return {
+      userAgent: w.navigator.userAgent, platform: w.navigator.platform,
+      uaPlatform: w.navigator.userAgentData && w.navigator.userAgentData.platform,
+      webglRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
+    };
+  };
+  const blank = document.createElement('iframe');
+  document.body.appendChild(blank);
+  const blankResult = read(blank.contentWindow);
+  blank.remove();
+  const frame = document.createElement('iframe');
+  frame.srcdoc = '<p>frame</p>';
+  document.body.appendChild(frame);
+  await new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+  const srcdocResult = read(frame.contentWindow);
+  frame.remove();
+  return { blank: blankResult, srcdoc: srcdocResult };
+}
+
+function nativeToString() {
+  // Detects patched natives: a JS replacement shows source instead of [native code].
+  const fns = {
+    getParameter: WebGLRenderingContext.prototype.getParameter,
+    toDataURL: HTMLCanvasElement.prototype.toDataURL,
+    query: Permissions.prototype.query,
+    getVoices: speechSynthesis && speechSynthesis.getVoices,
+    enumerateDevices: MediaDevices.prototype.enumerateDevices,
+    fnToString: Function.prototype.toString,
+  };
+  const out = {};
+  for (const [k, f] of Object.entries(fns)) out[k] = f ? Function.prototype.toString.call(f).includes('[native code]') : null;
+  const hcGetter = Object.getOwnPropertyDescriptor(Navigator.prototype, 'hardwareConcurrency');
+  out.hardwareConcurrencyGetter = hcGetter && hcGetter.get ? Function.prototype.toString.call(hcGetter.get).includes('[native code]') : null;
+  const platformGetter = Object.getOwnPropertyDescriptor(Navigator.prototype, 'platform').get;
+  out.platformGetter = [platformGetter.name, platformGetter.length, Function.prototype.toString.call(platformGetter)];
+  out.getParameter = [WebGLRenderingContext.prototype.getParameter.name, WebGLRenderingContext.prototype.getParameter.length, String(WebGLRenderingContext.prototype.getParameter)];
+  out.toStringOfToString = Function.prototype.toString.call(Function.prototype.toString);
+  out.navigatorOwnProps = Object.getOwnPropertyNames(navigator);
+  return out;
+}
+
+async function collect() {
+  const result = { collectedAt: new Date().toISOString() };
+  const sections = {
+    navigator: navigatorInfo, clientHints, display: screenInfo, css: cssInfo, intl: intlInfo,
+    fonts: measureFonts, canvas: canvasInfo, webgl: () => webglInfo('webgl'),
+    webgl2: () => webglInfo('webgl2'), webgpu: webgpuInfo, audio: audioInfo, media: mediaInfo,
+    permissions: permissionsInfo, voices: voicesInfo, webrtc: webrtcInfo,
+    performance: performanceInfo, worker: workerInfo, iframe: iframeInfo, natives: nativeToString,
+  };
+  for (const [name, fn] of Object.entries(sections)) result[name] = await safe(fn);
+  result.headersAfterAcceptCH = await safe(async () => (await fetch('/headers', { cache: 'no-store' })).json());
+  result.headersInitial = await safe(async () => (await fetch('/headers?initial=1', { cache: 'no-store' })).json());
+  return result;
+}
+
+collect().then(async (result) => {
+  window.__fingerprint = result;
+  const label = new URLSearchParams(location.search).get('label') || 'unlabeled';
+  await safe(() => fetch(`/result?label=${encodeURIComponent(label)}`, { method: 'POST', body: JSON.stringify(result) }));
+  document.getElementById('out').textContent = JSON.stringify(result, null, 2);
+  document.getElementById('status').textContent = 'Done';
+});
+</script>
+</body>
+</html>

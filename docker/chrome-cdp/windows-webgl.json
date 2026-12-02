@@ -1,0 +1,589 @@
+{
+  "source": "win11-2: Windows 11 Pro build 26300, Chrome 158.0.8127.107, Microsoft Basic Render Driver (Direct3D 11). Measured with scripts/testing/fingerprint on 2026-12-02.",
+  "vendor": "Google Inc. (Microsoft)",
+  "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "webgl": {
+    "extensions": [
+      "ANGLE_instanced_arrays",
+      "EXT_blend_minmax",
+      "EXT_clip_control",
+      "EXT_color_buffer_half_float",
+      "EXT_depth_clamp",
+      "EXT_float_blend",
+      "EXT_frag_depth",
+      "EXT_polygon_offset_clamp",
+      "EXT_shader_texture_lod",
+      "EXT_texture_compression_bptc",
+      "EXT_texture_compression_rgtc",
+      "EXT_texture_filter_anisotropic",
+      "EXT_texture_mirror_clamp_to_edge",
+      "EXT_sRGB",
+      "KHR_parallel_shader_compile",
+      "OES_element_index_uint",
+      "OES_fbo_render_mipmap",
+      "OES_standard_derivatives",
+      "OES_texture_float",
+      "OES_texture_float_linear",
+      "OES_texture_half_float",
+      "OES_texture_half_float_linear",
+      "OES_vertex_array_object",
+      "WEBGL_blend_func_extended",
+      "WEBGL_color_buffer_float",
+      "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb",
+      "WEBGL_debug_renderer_info",
+      "WEBGL_debug_shaders",
+      "WEBGL_depth_texture",
+      "WEBGL_draw_buffers",
+      "WEBGL_lose_context",
+      "WEBGL_multi_draw",
+      "WEBGL_polygon_mode"
+    ],
+    "limits": {
+      "ALIASED_POINT_SIZE_RANGE": {
+        "enum": 33901,
+        "value": [
+          1,
+          1024
+        ]
+      },
+      "ALIASED_LINE_WIDTH_RANGE": {
+        "enum": 33902,
+        "value": [
+          1,
+          1
+        ]
+      },
+      "MAX_TEXTURE_SIZE": {
+        "enum": 3379,
+        "value": 16384
+      },
+      "MAX_VIEWPORT_DIMS": {
+        "enum": 3386,
+        "value": [
+          32767,
+          32767
+        ]
+      },
+      "SUBPIXEL_BITS": {
+        "enum": 3408,
+        "value": 4
+      },
+      "RED_BITS": {
+        "enum": 3410,
+        "value": 8
+      },
+      "GREEN_BITS": {
+        "enum": 3411,
+        "value": 8
+      },
+      "BLUE_BITS": {
+        "enum": 3412,
+        "value": 8
+      },
+      "ALPHA_BITS": {
+        "enum": 3413,
+        "value": 8
+      },
+      "DEPTH_BITS": {
+        "enum": 3414,
+        "value": 24
+      },
+      "STENCIL_BITS": {
+        "enum": 3415,
+        "value": 0
+      },
+      "SAMPLE_BUFFERS": {
+        "enum": 32936,
+        "value": 1
+      },
+      "SAMPLES": {
+        "enum": 32937,
+        "value": 4
+      },
+      "MAX_VERTEX_ATTRIBS": {
+        "enum": 34921,
+        "value": 16
+      },
+      "MAX_VERTEX_UNIFORM_VECTORS": {
+        "enum": 36347,
+        "value": 4096
+      },
+      "MAX_VARYING_VECTORS": {
+        "enum": 36348,
+        "value": 30
+      },
+      "MAX_COMBINED_TEXTURE_IMAGE_UNITS": {
+        "enum": 35661,
+        "value": 32
+      },
+      "MAX_VERTEX_TEXTURE_IMAGE_UNITS": {
+        "enum": 35660,
+        "value": 16
+      },
+      "MAX_TEXTURE_IMAGE_UNITS": {
+        "enum": 34930,
+        "value": 16
+      },
+      "MAX_FRAGMENT_UNIFORM_VECTORS": {
+        "enum": 36349,
+        "value": 1024
+      },
+      "MAX_CUBE_MAP_TEXTURE_SIZE": {
+        "enum": 34076,
+        "value": 16384
+      },
+      "IMPLEMENTATION_COLOR_READ_TYPE": {
+        "enum": 35738,
+        "value": 5121
+      },
+      "IMPLEMENTATION_COLOR_READ_FORMAT": {
+        "enum": 35739,
+        "value": 6408
+      },
+      "MAX_RENDERBUFFER_SIZE": {
+        "enum": 34024,
+        "value": 16384
+      },
+      "MAX_TEXTURE_MAX_ANISOTROPY_EXT": {
+        "enum": 34047,
+        "value": 16
+      },
+      "MAX_DUAL_SOURCE_DRAW_BUFFERS_WEBGL": {
+        "enum": 35068,
+        "value": 1
+      },
+      "MAX_COLOR_ATTACHMENTS_WEBGL": {
+        "enum": 36063,
+        "value": 8
+      },
+      "MAX_DRAW_BUFFERS_WEBGL": {
+        "enum": 34852,
+        "value": 8
+      }
+    },
+    "precision": {
+      "VERTEX_SHADER.LOW_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.MEDIUM_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.HIGH_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.LOW_INT": [
+        31,
+        30,
+        0
+      ],
+      "VERTEX_SHADER.MEDIUM_INT": [
+        31,
+        30,
+        0
+      ],
+      "VERTEX_SHADER.HIGH_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.LOW_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.MEDIUM_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.HIGH_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.LOW_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.MEDIUM_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.HIGH_INT": [
+        31,
+        30,
+        0
+      ]
+    }
+  },
+  "webgl2": {
+    "extensions": [
+      "EXT_clip_control",
+      "EXT_color_buffer_float",
+      "EXT_color_buffer_half_float",
+      "EXT_conservative_depth",
+      "EXT_depth_clamp",
+      "EXT_float_blend",
+      "EXT_polygon_offset_clamp",
+      "EXT_render_snorm",
+      "EXT_texture_compression_bptc",
+      "EXT_texture_compression_rgtc",
+      "EXT_texture_filter_anisotropic",
+      "EXT_texture_mirror_clamp_to_edge",
+      "EXT_texture_norm16",
+      "KHR_parallel_shader_compile",
+      "NV_shader_noperspective_interpolation",
+      "OES_draw_buffers_indexed",
+      "OES_sample_variables",
+      "OES_shader_multisample_interpolation",
+      "OES_texture_float_linear",
+      "OVR_multiview2",
+      "WEBGL_blend_func_extended",
+      "WEBGL_clip_cull_distance",
+      "WEBGL_compressed_texture_s3tc",
+      "WEBGL_compressed_texture_s3tc_srgb",
+      "WEBGL_debug_renderer_info",
+      "WEBGL_debug_shaders",
+      "WEBGL_lose_context",
+      "WEBGL_multi_draw",
+      "WEBGL_polygon_mode",
+      "WEBGL_provoking_vertex",
+      "WEBGL_shader_pixel_local_storage",
+      "WEBGL_stencil_texturing"
+    ],
+    "limits": {
+      "ALIASED_POINT_SIZE_RANGE": {
+        "enum": 33901,
+        "value": [
+          1,
+          1024
+        ]
+      },
+      "ALIASED_LINE_WIDTH_RANGE": {
+        "enum": 33902,
+        "value": [
+          1,
+          1
+        ]
+      },
+      "MAX_TEXTURE_SIZE": {
+        "enum": 3379,
+        "value": 16384
+      },
+      "MAX_VIEWPORT_DIMS": {
+        "enum": 3386,
+        "value": [
+          32767,
+          32767
+        ]
+      },
+      "SUBPIXEL_BITS": {
+        "enum": 3408,
+        "value": 4
+      },
+      "RED_BITS": {
+        "enum": 3410,
+        "value": 8
+      },
+      "GREEN_BITS": {
+        "enum": 3411,
+        "value": 8
+      },
+      "BLUE_BITS": {
+        "enum": 3412,
+        "value": 8
+      },
+      "ALPHA_BITS": {
+        "enum": 3413,
+        "value": 8
+      },
+      "DEPTH_BITS": {
+        "enum": 3414,
+        "value": 24
+      },
+      "STENCIL_BITS": {
+        "enum": 3415,
+        "value": 0
+      },
+      "SAMPLE_BUFFERS": {
+        "enum": 32936,
+        "value": 1
+      },
+      "SAMPLES": {
+        "enum": 32937,
+        "value": 4
+      },
+      "MAX_VERTEX_ATTRIBS": {
+        "enum": 34921,
+        "value": 16
+      },
+      "MAX_VERTEX_UNIFORM_VECTORS": {
+        "enum": 36347,
+        "value": 4096
+      },
+      "MAX_VARYING_VECTORS": {
+        "enum": 36348,
+        "value": 30
+      },
+      "MAX_COMBINED_TEXTURE_IMAGE_UNITS": {
+        "enum": 35661,
+        "value": 32
+      },
+      "MAX_VERTEX_TEXTURE_IMAGE_UNITS": {
+        "enum": 35660,
+        "value": 16
+      },
+      "MAX_TEXTURE_IMAGE_UNITS": {
+        "enum": 34930,
+        "value": 16
+      },
+      "MAX_FRAGMENT_UNIFORM_VECTORS": {
+        "enum": 36349,
+        "value": 1024
+      },
+      "MAX_CUBE_MAP_TEXTURE_SIZE": {
+        "enum": 34076,
+        "value": 16384
+      },
+      "IMPLEMENTATION_COLOR_READ_TYPE": {
+        "enum": 35738,
+        "value": 5121
+      },
+      "IMPLEMENTATION_COLOR_READ_FORMAT": {
+        "enum": 35739,
+        "value": 6408
+      },
+      "MAX_RENDERBUFFER_SIZE": {
+        "enum": 34024,
+        "value": 16384
+      },
+      "MAX_3D_TEXTURE_SIZE": {
+        "enum": 32883,
+        "value": 2048
+      },
+      "MAX_ELEMENTS_VERTICES": {
+        "enum": 33000,
+        "value": 2147483647
+      },
+      "MAX_ELEMENTS_INDICES": {
+        "enum": 33001,
+        "value": 2147483647
+      },
+      "MAX_TEXTURE_LOD_BIAS": {
+        "enum": 34045,
+        "value": 2
+      },
+      "MAX_DRAW_BUFFERS": {
+        "enum": 34852,
+        "value": 8
+      },
+      "MAX_FRAGMENT_UNIFORM_COMPONENTS": {
+        "enum": 35657,
+        "value": 4096
+      },
+      "MAX_VERTEX_UNIFORM_COMPONENTS": {
+        "enum": 35658,
+        "value": 16384
+      },
+      "MAX_ARRAY_TEXTURE_LAYERS": {
+        "enum": 35071,
+        "value": 2048
+      },
+      "MIN_PROGRAM_TEXEL_OFFSET": {
+        "enum": 35076,
+        "value": -8
+      },
+      "MAX_PROGRAM_TEXEL_OFFSET": {
+        "enum": 35077,
+        "value": 7
+      },
+      "MAX_VARYING_COMPONENTS": {
+        "enum": 35659,
+        "value": 120
+      },
+      "MAX_TRANSFORM_FEEDBACK_SEPARATE_COMPONENTS": {
+        "enum": 35968,
+        "value": 4
+      },
+      "MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS": {
+        "enum": 35978,
+        "value": 120
+      },
+      "MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS": {
+        "enum": 35979,
+        "value": 4
+      },
+      "MAX_COLOR_ATTACHMENTS": {
+        "enum": 36063,
+        "value": 8
+      },
+      "MAX_SAMPLES": {
+        "enum": 36183,
+        "value": 16
+      },
+      "MAX_VERTEX_UNIFORM_BLOCKS": {
+        "enum": 35371,
+        "value": 12
+      },
+      "MAX_FRAGMENT_UNIFORM_BLOCKS": {
+        "enum": 35373,
+        "value": 12
+      },
+      "MAX_COMBINED_UNIFORM_BLOCKS": {
+        "enum": 35374,
+        "value": 24
+      },
+      "MAX_UNIFORM_BUFFER_BINDINGS": {
+        "enum": 35375,
+        "value": 24
+      },
+      "MAX_UNIFORM_BLOCK_SIZE": {
+        "enum": 35376,
+        "value": 65536
+      },
+      "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS": {
+        "enum": 35377,
+        "value": 212992
+      },
+      "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS": {
+        "enum": 35379,
+        "value": 200704
+      },
+      "UNIFORM_BUFFER_OFFSET_ALIGNMENT": {
+        "enum": 35380,
+        "value": 256
+      },
+      "MAX_VERTEX_OUTPUT_COMPONENTS": {
+        "enum": 37154,
+        "value": 120
+      },
+      "MAX_FRAGMENT_INPUT_COMPONENTS": {
+        "enum": 37157,
+        "value": 120
+      },
+      "MAX_SERVER_WAIT_TIMEOUT": {
+        "enum": 37137,
+        "value": 0
+      },
+      "MAX_ELEMENT_INDEX": {
+        "enum": 36203,
+        "value": 4294967294
+      },
+      "MAX_CLIENT_WAIT_TIMEOUT_WEBGL": {
+        "enum": 37447,
+        "value": 0
+      },
+      "MAX_TEXTURE_MAX_ANISOTROPY_EXT": {
+        "enum": 34047,
+        "value": 16
+      },
+      "MIN_FRAGMENT_INTERPOLATION_OFFSET_OES": {
+        "enum": 36443,
+        "value": -0.5
+      },
+      "MAX_FRAGMENT_INTERPOLATION_OFFSET_OES": {
+        "enum": 36444,
+        "value": 0.4375
+      },
+      "MAX_VIEWS_OVR": {
+        "enum": 38449,
+        "value": 4
+      },
+      "MAX_DUAL_SOURCE_DRAW_BUFFERS_WEBGL": {
+        "enum": 35068,
+        "value": 1
+      },
+      "MAX_CLIP_DISTANCES_WEBGL": {
+        "enum": 3378,
+        "value": 8
+      },
+      "MAX_CULL_DISTANCES_WEBGL": {
+        "enum": 33529,
+        "value": 8
+      },
+      "MAX_COMBINED_CLIP_AND_CULL_DISTANCES_WEBGL": {
+        "enum": 33530,
+        "value": 8
+      },
+      "MAX_PIXEL_LOCAL_STORAGE_PLANES_WEBGL": {
+        "enum": 38624,
+        "value": 8
+      },
+      "MAX_COMBINED_DRAW_BUFFERS_AND_PIXEL_LOCAL_STORAGE_PLANES_WEBGL": {
+        "enum": 38625,
+        "value": 16
+      }
+    },
+    "precision": {
+      "VERTEX_SHADER.LOW_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.MEDIUM_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.HIGH_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "VERTEX_SHADER.LOW_INT": [
+        31,
+        30,
+        0
+      ],
+      "VERTEX_SHADER.MEDIUM_INT": [
+        31,
+        30,
+        0
+      ],
+      "VERTEX_SHADER.HIGH_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.LOW_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.MEDIUM_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.HIGH_FLOAT": [
+        127,
+        127,
+        23
+      ],
+      "FRAGMENT_SHADER.LOW_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.MEDIUM_INT": [
+        31,
+        30,
+        0
+      ],
+      "FRAGMENT_SHADER.HIGH_INT": [
+        31,
+        30,
+        0
+      ]
+    }
+  }
+}

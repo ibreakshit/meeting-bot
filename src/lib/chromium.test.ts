@@ -141,8 +141,38 @@ after(async () => {
   if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+test('google joins each meeting from its own incognito window at the window size', { timeout: 30_000 }, async () => {
+  const contextsBefore = externalBrowser.contexts().length;
+  const page = await createBrowserContext(origin, 'google-incognito', 'google');
+  try {
+    assert.equal(isExternalBrowserContext(page.context()), true);
+    await page.goto(origin);
+    await page.evaluate(() => { document.cookie = 'google=remembered; Max-Age=3600; SameSite=Lax'; });
+    // No viewport emulation: the page sees the real window.
+    const session = await page.context().newCDPSession(page);
+    const { windowId } = await session.send('Browser.getWindowForTarget');
+    const { bounds } = await session.send('Browser.getWindowBounds', { windowId });
+    await session.detach();
+    const size = await page.evaluate(() => ({ outerWidth, outerHeight, innerWidth }));
+    assert.equal(size.outerWidth, bounds.width);
+    assert.equal(size.outerHeight, bounds.height);
+    assert.equal(size.innerWidth, bounds.width);
+    // The stealth plugin's user agent override replaces Chrome's brands with stale ones.
+    const brands = await page.evaluate(() => (navigator as unknown as { userAgentData: { brands: { brand: string }[] } }).userAgentData.brands.map(b => b.brand));
+    assert.ok(!brands.includes(' Not A;Brand'), `Chrome's own brands must reach the page: ${brands.join(', ')}`);
+  } finally { await closeBotBrowser(page); }
+  assert.equal(externalBrowser.contexts().length, contextsBefore, 'the incognito context must close with the meeting');
+  assert.equal(externalBrowser.isConnected(), true);
+
+  const next = await createBrowserContext(origin, 'google-incognito-next', 'google');
+  try {
+    await next.goto(origin);
+    assert.equal(await next.evaluate(() => document.cookie), '', 'a new meeting must not see the previous meeting\'s cookies');
+  } finally { await closeBotBrowser(next); }
+});
+
 for (const provider of ['google', 'zoom', 'microsoft'] as const) {
-  test(`${provider} preserves browser identity between jobs without the automation launch flag`, { timeout: 30_000 }, async () => {
+  test(`${provider} records its tab or display without the automation launch flag`, { timeout: 30_000 }, async () => {
     const page = await createBrowserContext(origin, 'browser-regression', provider);
     try {
       assert.equal(isExternalBrowserContext(page.context()), provider !== 'microsoft');
@@ -157,7 +187,8 @@ for (const provider of ['google', 'zoom', 'microsoft'] as const) {
     const next = await createBrowserContext(origin, 'browser-regression-next', provider);
     try {
       await next.goto(origin);
-      assert.ok((await next.evaluate(() => document.cookie)).includes(`${provider}=remembered`));
+      // Zoom and Teams keep their persistent profile between jobs; Google Meet uses incognito.
+      if (provider !== 'google') assert.ok((await next.evaluate(() => document.cookie)).includes(`${provider}=remembered`));
       if (provider === 'microsoft') {
         const tracks = await next.evaluate(async () => {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });

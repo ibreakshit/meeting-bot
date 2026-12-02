@@ -33,13 +33,13 @@ async function waitForChrome(container: string): Promise<void> {
   assert.fail(`Chrome did not become ready: ${logs(container)}`);
 }
 
-test('Chrome sidecar recovers after graceful restarts and abrupt host shutdowns', { timeout: 90_000 }, async t => {
+test('Chrome sidecar with a persistent profile recovers after graceful restarts and abrupt host shutdowns', { timeout: 90_000 }, async t => {
   const container = `meeting-bot-chrome-restart-test-${randomUUID()}`;
   const volume = `${container}-profile`;
   docker('volume', 'create', volume);
   t.after(() => { docker('rm', '--force', container); docker('volume', 'rm', volume); });
   function startContainer(): void {
-    docker('run', '--detach', '--name', container, '--shm-size', '1g',
+    docker('run', '--detach', '--name', container, '--shm-size', '1g', '--env', 'CHROME_USER_DATA_DIR=/tmp/chrome-profile',
       '--mount', `type=volume,source=${volume},target=/tmp/chrome-profile`,
       '--mount', `type=bind,source=${resolve('scripts/start-chrome-cdp.sh')},target=/usr/local/bin/start-chrome-cdp,readonly`, image);
   }
@@ -97,4 +97,58 @@ test('Chrome sidecar keeps meeting pages clickable when they try to launch a des
   await page.click('button');
   await page.waitForTimeout(300);
   assert.equal(await page.locator('body').getAttribute('data-clicked'), 'yes', 'a protocol launch prompt must not swallow page clicks');
+});
+
+test('Chrome sidecar presents one Windows Chrome to pages, frames and workers from their first script', { timeout: 90_000 }, async t => {
+  const container = `meeting-bot-chrome-identity-test-${randomUUID()}`;
+  t.after(() => { docker('rm', '--force', container); });
+  docker('run', '--detach', '--name', container, '--shm-size', '1g', '--publish', '127.0.0.1::9223',
+    '--mount', `type=bind,source=${resolve('scripts/start-chrome-cdp.sh')},target=/usr/local/bin/start-chrome-cdp,readonly`, image);
+  await waitForChrome(container);
+  // Each start gets a fresh profile, as a temporary Windows Chrome profile would.
+  docker('exec', container, 'bash', '-c', 'echo stale > /tmp/chrome-session/restart-test');
+  docker('restart', '--time', '10', container);
+  await waitForChrome(container);
+  assert.equal(docker('exec', container, 'bash', '-c', 'test -e /tmp/chrome-session/restart-test && echo kept || echo fresh'), 'fresh');
+
+  const port = docker('port', container, '9223/tcp').split('\n')[0].split(':').pop();
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: null });
+  const page = await context.newPage();
+  let headers: Record<string, string> = {};
+  await page.route('https://identity.example/**', async route => {
+    headers = await route.request().allHeaders();
+    await route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+      <script>
+        const read = () => ({ userAgent: navigator.userAgent, platform: navigator.platform, uaPlatform: navigator.userAgentData.platform,
+          cores: navigator.hardwareConcurrency, language: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+        window.identity = { page: read() };
+        const gl = document.createElement('canvas').getContext('webgl');
+        window.identity.renderer = gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
+        const worker = new Worker(URL.createObjectURL(new Blob([\`const read = \${read}; postMessage(read());\`])));
+        worker.onmessage = (event) => { window.identity.worker = event.data; };
+      </script>
+      <iframe srcdoc="<script>parent.identity.frame = { userAgent: navigator.userAgent, platform: navigator.platform }</script>"></iframe>` });
+  });
+  await page.goto('https://identity.example/');
+  const identity = await page.waitForFunction(() => {
+    const value = (window as any).identity;
+    return value && value.worker && value.frame && value;
+  }, null, { timeout: 15_000 }).then(handle => handle.jsonValue());
+
+  const windows = { userAgent: identity.page.userAgent, platform: 'Win32' };
+  assert.match(identity.page.userAgent, /\(Windows NT 10\.0; Win64; x64\)/);
+  assert.deepEqual(identity.page, { ...windows, uaPlatform: 'Windows', cores: 4, language: 'ko-KR', timeZone: 'Asia/Seoul' });
+  assert.deepEqual(identity.worker, identity.page);
+  assert.deepEqual(identity.frame, windows);
+  assert.match(identity.renderer, /Direct3D11/);
+  assert.equal(headers['sec-ch-ua-platform'], '"Windows"');
+  assert.equal(headers['user-agent'], identity.page.userAgent);
+  await browser.close();
+
+  // Without the identity agent new pages would start as Linux Chrome: the sidecar must stop.
+  docker('exec', container, 'pkill', '-f', 'windows-identity');
+  docker('wait', container);
+  assert.equal(docker('inspect', '--format', '{{.State.Running}}', container), 'false');
 });
