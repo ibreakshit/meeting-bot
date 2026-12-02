@@ -18,7 +18,8 @@ import createBrowserContext, { closeBotBrowser, isExternalBrowserContext } from 
 import { GOOGLE_LOBBY_MODE_HOST_TEXT, GOOGLE_REQUEST_DENIED, GOOGLE_REQUEST_TIMEOUT } from '../constants';
 import { getRecordingMimeTypesForExtension } from '../lib/recording';
 import { getGoogleMeetDisplayName } from '../util/googleMeetDisplayName';
-import { humanClick, humanType } from '../lib/humanCursor';
+import { humanClick } from '../lib/humanCursor';
+import { describeMeetFocus, googleMeetControls, pressMeetControl, typeMeetName } from './googleMeetKeyboard';
 
 const KNOCK_INTERVAL_MS = 60_000;
 const BLOCK_RETRY_WINDOW_MS = 10 * 60_000;
@@ -161,61 +162,38 @@ export class GoogleMeetBot extends MeetBotBase {
       }
     };
 
+    let pointerEvents = 0;
+    await this.page.exposeBinding('__meetingBotObservedPointerInput', () => { pointerEvents++; });
+    await this.page.addInitScript(() => {
+      const report = (window as unknown as { __meetingBotObservedPointerInput(): Promise<void> }).__meetingBotObservedPointerInput;
+      const observe = (event: Event) => {
+        if (event.isTrusted) void report().catch(() => undefined);
+      };
+      for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel']) {
+        addEventListener(type, observe, { capture: true, passive: true });
+      }
+    });
+    const logKeyboardInput = () => this._logger.info('Google Meet admission input', { joinRequestAttempt, pointerEvents });
+
     this._logger.info('Navigating to Google Meet URL...');
     await navigateToMeeting();
 
-    const nameInputSelector = 'input[type="text"]:visible';
-    const joinButton = this.page.locator('button:visible').filter({
-      hasText: /Ask to join|Join now|Join anyway|Teilnahme erbitten|Jetzt teilnehmen|Trotzdem teilnehmen/i,
-    }).first();
-    const clickContinueWithoutDevicesIfPresent = async (timeout = 5000) => {
-      if (thumbnailId) return false;
-      const continueWithoutDevicesButton = this.page
-        .locator('button')
-        .filter({ hasText: /Continue without microphone(?: and camera)?|Ohne Mikrofon und Kamera fortfahren/i })
-        .first();
-
-      const hasContinuePrompt = await continueWithoutDevicesButton.isVisible({ timeout }).catch(() => false);
-      if (hasContinuePrompt) {
-        this._logger.info('Clicking Continue without microphone and camera button...');
-        await humanClick(continueWithoutDevicesButton);
-        return true;
-      }
-
-      return false;
-    };
-
-    // Anonymous guests may first have to choose between guest and sign-in before the name field appears.
-    const continueAsGuestButton = this.page.getByRole('button', { name: /^Continue as guest$/i }).first();
-    const waitForPreJoinControl = async (control: Locator) => {
-      await control.or(blockedMessage).or(deniedMessage).or(endedMessage)
-        .and(this.page.locator(':visible')).first().waitFor({ state: 'visible', timeout: 15000 });
+    const controls = googleMeetControls(this.page);
+    const visible = (target: Locator) => target.and(this.page.locator(':visible')).first();
+    const checkPreJoin = async () => {
       await stopIfAdmissionClosed();
       if (await blockedMessage.isVisible()) throw await reportBlockedJoin('pre-join');
     };
-    const waitForPreJoinReady = async () => {
-      await clickContinueWithoutDevicesIfPresent();
-      // Signed-in profiles show a join button without an editable guest name.
-      await waitForPreJoinControl(this.page.locator(nameInputSelector).or(joinButton).or(continueAsGuestButton));
-      if (await continueAsGuestButton.isVisible()) {
-        this._logger.info('Clicking Continue as guest...');
-        await humanClick(continueAsGuestButton);
-        await waitForPreJoinControl(this.page.locator(nameInputSelector));
-      }
-      await clickContinueWithoutDevicesIfPresent();
+    const failKeyboardStep = async (error: unknown) => {
+      await logJoinFailure('Google Meet keyboard step failed', {
+        error, focused: await describeMeetFocus(this.page).catch(() => null),
+      });
+      await saveDebugScreenshot('google-meet-keyboard-failure');
+      return new WaitingAtLobbyRetryError('Could not complete the Google Meet keyboard step', undefined, true);
     };
-
-    const shouldRetryPreJoin = (error: unknown) =>
-      !(error instanceof GoogleMeetJoinBlockedError || error instanceof MeetAdmissionStoppedError);
-    const tryWaitForPreJoin = async () => {
-      try {
-        await waitForPreJoinReady();
-      } catch (error) {
-        if (!shouldRetryPreJoin(error)) throw error;
-        await logJoinFailure('Could not find the Google Meet pre-join controls', { error });
-      }
-    };
-    await tryWaitForPreJoin();
+    const dismissTip = async () => await visible(controls.signInTip).isVisible()
+      ? visible(controls.dismiss)
+      : visible(controls.dismissTip);
 
     const verifyItIsOnGoogleMeetPage = async (): Promise<'SIGN_IN_PAGE' | 'GOOGLE_MEET_PAGE' | 'UNSUPPORTED_PAGE' | null> => {
       try {
@@ -266,48 +244,61 @@ export class GoogleMeetBot extends MeetBotBase {
     }
 
     try {
-        this._logger.info('Waiting for Google Meet pre-join controls...', {
-          joinRequestAttempt
-        });
-        await retryActionWithWait(
-          'Waiting for Google Meet pre-join controls',
-          waitForPreJoinReady,
-          this._logger,
-          3,
-          15000,
-          () => saveDebugScreenshot('text-input-field-wait'),
-          shouldRetryPreJoin
-        );
-
-        if (thumbnailId) await configureBotCameraControls(this.page, 'google', this._logger);
-        const nameInput = this.page.locator(nameInputSelector).first();
-        if (await nameInput.isVisible()) {
-          this._logger.info('Typing the guest name...');
-          await humanType(nameInput, displayName);
-        } else {
-          this._logger.info('Using the signed-in Google profile name...');
-        }
-        
-        await stopIfAdmissionClosed();
-        if (await blockedMessage.isVisible()) throw await reportBlockedJoin('pre-join');
-        const signInTip = this.page.getByText('Sign in with your Google account', { exact: true });
-        const dismissTip = this.page.getByRole('button', { name: 'Got it', exact: true });
-        if (await signInTip.isVisible() && await dismissTip.count() === 1 && await dismissTip.isVisible()) {
-          await humanClick(dismissTip, { timeout: 3000 });
-        }
         await this.page.bringToFront();
-        await stopIfAdmissionClosed();
-        try {
-          await humanClick(joinButton, { timeout: 5000 });
-        } catch (error) {
-          if (await blockedMessage.isVisible()) throw await reportBlockedJoin('pre-join');
-          await logJoinFailure('Could not click the Google Meet join button', { error });
-          await saveDebugScreenshot('ask-to-join-button-click');
-          throw new WaitingAtLobbyRetryError('Could not click the Google Meet join button', undefined, true);
+        let nameField: Locator | undefined;
+        let cameraConfigured = false;
+        let submitted = false;
+        // Re-read the screen after each action because Meet can introduce prompts in any order.
+        for (let step = 0; step < 12 && !submitted; step++) {
+          const nextStep = async () => {
+            await checkPreJoin();
+            const candidates = [visible(controls.withoutMicrophone), await dismissTip(), visible(controls.guest)];
+            for (const target of candidates) {
+              if (await target.isVisible() && await target.isEnabled()) return { target, action: 'prompt' } as const;
+            }
+            const nameInput = visible(controls.name);
+            if (await nameInput.isVisible() && await nameInput.isEditable() &&
+                (!nameField || await nameInput.inputValue({ timeout: 500 }) !== displayName)) {
+              return { target: nameInput, action: 'name' } as const;
+            }
+            const join = visible(controls.join);
+            if (await join.isVisible() && await join.isEnabled()) return { target: join, action: 'join' } as const;
+          };
+          let next: Awaited<ReturnType<typeof nextStep>>;
+          try {
+            await retryActionWithWait('Waiting for Google Meet pre-join controls', async () => {
+              const deadline = performance.now() + 15_000;
+              do {
+                next = await nextStep();
+                if (next) return;
+                await this.page.waitForTimeout(150);
+              } while (performance.now() < deadline);
+              throw new Error('Unrecognized Google Meet pre-join screen');
+            }, this._logger, 3, 15000, () => saveDebugScreenshot('text-input-field-wait'),
+            error => !(error instanceof GoogleMeetJoinBlockedError || error instanceof MeetAdmissionStoppedError));
+            if (!next) throw new Error('No Google Meet pre-join action');
+            if (next.action === 'name') {
+              await typeMeetName(next.target, displayName, checkPreJoin);
+              nameField = next.target;
+              continue;
+            }
+            if (next.action === 'join' && thumbnailId && !cameraConfigured) {
+              await configureBotCameraControls(this.page, 'google', this._logger,
+                target => pressMeetControl(target, checkPreJoin));
+              cameraConfigured = true;
+              continue;
+            }
+            await pressMeetControl(next.target, checkPreJoin);
+            submitted = next.action === 'join';
+            if (submitted) this._logger.info('Activated Google Meet join button by keyboard', { joinRequestAttempt });
+            else await next.target.waitFor({ state: 'hidden', timeout: 2000 }).catch(() => undefined);
+          } catch (error) {
+            if (error instanceof GoogleMeetJoinBlockedError || error instanceof MeetAdmissionStoppedError) throw error;
+            await checkPreJoin();
+            throw await failKeyboardStep(error);
+          }
         }
-        this._logger.info('Clicked Google Meet join button...', { joinRequestAttempt });
-
-        await clickContinueWithoutDevicesIfPresent();
+        if (!submitted) throw await failKeyboardStep(new Error('Too many Google Meet pre-join screen changes'));
 
         // Do this to ensure meeting bot has joined the meeting
         const wanderingTime = Math.min(config.joinWaitTime * 60 * 1000, Math.max(0, scheduledEnd - Date.now()));
@@ -346,18 +337,20 @@ export class GoogleMeetBot extends MeetBotBase {
 
               // Meet can require a second confirmation after host admission when
               // Gemini takes notes. The lobby remains visible behind that dialog.
-              const joinConfirmation = this.page.getByRole('dialog').getByRole('button', {
-                name: /^(Join now|Jetzt teilnehmen)$/i,
-              }).first();
-              if (await joinConfirmation.isVisible()) {
-                // The cursor path can outlast the 2s poll; overlapping moves would garble it.
+              const lobbyPrompt = visible(controls.withoutMicrophone.or(await dismissTip()));
+              const joinConfirmation = visible(controls.confirm);
+              const prompt = await lobbyPrompt.isVisible() ? lobbyPrompt : joinConfirmation;
+              if (await prompt.isVisible()) {
                 confirmingAdmission = true;
                 try {
-                  await humanClick(joinConfirmation);
+                  await pressMeetControl(prompt, stopIfAdmissionClosed);
+                } catch (error) {
+                  clearInterval(waitInterval);
+                  clearTimeout(waitTimeout);
+                  rejectWaiting(error instanceof MeetAdmissionStoppedError ? error : await failKeyboardStep(error));
                 } finally {
                   confirmingAdmission = false;
                 }
-                this._logger.info('Confirmed Google Meet admission dialog...', { userId, teamId });
                 return;
               }
 
@@ -377,6 +370,7 @@ export class GoogleMeetBot extends MeetBotBase {
                 const lobbyHostWaitingTexts = [
                   GOOGLE_LOBBY_MODE_HOST_TEXT,
                   'Bitte warten Sie, bis Sie vom Organisator',
+                  '회의의 호스트가 통화에 참여시킬 때까지 기다려 주세요',
                 ];
                 for (const text of lobbyHostWaitingTexts) {
                   const lobbyModeHostWaitingText = await this.page.getByText(text);
@@ -408,7 +402,7 @@ export class GoogleMeetBot extends MeetBotBase {
             let callButtonElement;
 
             try {
-              peopleElement = await this.page.locator('button[aria-label^="People"], button[aria-label^="Personen"]').first().isVisible({ timeout: 500 }).catch(() => false);
+              peopleElement = await this.page.locator('button[aria-label^="People"], button[aria-label^="Personen"], button[aria-label^="참여자"], button[aria-label^="참가자"]').first().isVisible({ timeout: 500 }).catch(() => false);
             } catch(e) {
               this._logger.error(
                 'wait error', { error: e }
@@ -417,7 +411,7 @@ export class GoogleMeetBot extends MeetBotBase {
             }
 
             try {
-              callButtonElement = await this.page.locator('button[aria-label="Leave call"], button[aria-label="Anruf verlassen"]').first().isVisible({ timeout: 500 }).catch(() => false);
+              callButtonElement = await this.page.locator('button[aria-label="Leave call"], button[aria-label="Anruf verlassen"], button[aria-label="통화 나가기"], button[aria-label="통화 종료"]').first().isVisible({ timeout: 500 }).catch(() => false);
             } catch(e) {
               this._logger.error(
                 'wait error', { error: e }
@@ -475,7 +469,7 @@ export class GoogleMeetBot extends MeetBotBase {
                       }
 
                       // Fallback: Check for Leave call button which indicates we're in a call
-                      const leaveCallButton = document.querySelector('button[aria-label="Leave call"], button[aria-label="Anruf verlassen"]');
+                      const leaveCallButton = document.querySelector('button[aria-label="Leave call"], button[aria-label="Anruf verlassen"], button[aria-label="통화 나가기"], button[aria-label="통화 종료"]');
                       if (leaveCallButton) {
                         // If we have Leave call button AND no lobby mode text, we're likely in the call
                         const hasLobbyText = bodyText.includes('Asking to join') ||
@@ -540,10 +534,12 @@ export class GoogleMeetBot extends MeetBotBase {
         await logJoinFailure('Google Meet join attempt failed', { error: lobbyError });
       }
       throw lobbyError;
+    } finally {
+      logKeyboardInput();
     }
 
-    if (thumbnailId) await configureBotCameraControls(this.page, 'google', this._logger);
     pushState('joined');
+    if (thumbnailId) await configureBotCameraControls(this.page, 'google', this._logger);
 
     // Start recording immediately on admission; dismiss post-join prompts in
     // parallel so they don't delay the start (the in-page interval started by
