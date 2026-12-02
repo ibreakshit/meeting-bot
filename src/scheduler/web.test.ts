@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { request } from 'node:http';
+import { join } from 'node:path';
 // Node fetch rewrites Host. Raw HTTP keeps the reverse-proxy Host under test.
 function fetch(url: string, options: RequestInit = {}): Promise<Response> {
     return new Promise((resolve, reject) => { const req = request(url, { method: options.method, headers: options.headers as Record<string, string> }, res => { const chunks: Buffer[] = []; res.on('data', chunk => chunks.push(chunk)); res.on('end', () => { const headers = new Headers(); for (const [key, value] of Object.entries(res.headers))
@@ -670,5 +671,68 @@ test('processing reports are authenticated and drawer status follows worker even
     manifest = { originalState: 'ready', correctionState: 'running' } as never;
     assert.equal((await (await fetch(url + path, { headers })).json()).correctionState, 'running');
     assert.equal((await fetch(url + '/recordings/unknown/processing', { headers })).status, 404);
+  });
+});
+
+test('open History discovers a finished meeting and updates its badge in place', { timeout: 45000 }, async () => {
+  const { chromium } = await import('playwright');
+  const f = fixture();
+  const record = dispatchRecord({ state: 'picked_up', meetingTitle: 'Quarterly planning' });
+  let indexed = false;
+  let manifest: import('../transcription/types').TranscriptManifest | null = null;
+  f.deps.config.transcriptionEnabled = true;
+  f.deps.ledger.listDispatches = async () => [record];
+  f.deps.ledger.history = async () => indexed ? [record] : [];
+  f.deps.ledger.addLog = async report => {
+    record.logs = [...(record.logs || []), { ...report, receivedAt: Date.now() }];
+    indexed = true;
+  };
+  f.deps.transcriptQueue = { get: async () => manifest };
+  await server(f, async url => {
+    f.deps.config.baseUrls.push(url);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Seoul' });
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.context().addCookies([{ name: 'scheduler_session', value: cookie(f).split('=')[1], url }]);
+      await page.goto(url + '/history');
+      await page.getByText('No execution history yet').waitFor({ timeout: 3000 });
+      const report = async (stage: string) => {
+        const response = await page.request.patch(url + '/v2/meeting/app/bot/processing', {
+          headers: { Authorization: 'Bearer test-bearer' }, data: { botId: 'b', stage }
+        });
+        assert.equal(response.status(), 200);
+      };
+      const row = page.locator('.history-entry');
+      const badge = (label: string) => row.getByText(label, { exact: true }).waitFor({ timeout: 7000 });
+      await report('encoding');
+      await badge('Compressing');
+      assert.equal(await row.getByRole('heading').textContent(), 'Quarterly planning');
+      const originalRow = await row.elementHandle();
+      await row.getByText('Technical details', { exact: true }).click();
+      const artifacts = process.env.HISTORY_SCREENSHOT_DIR;
+      if (artifacts) await page.screenshot({ path: join(artifacts, 'history-compressing-mobile.png') });
+      await report('uploading');
+      await badge('Uploading');
+      assert.equal(await row.evaluate((element, original) => element === original, originalRow), true);
+      assert.equal(await row.locator('.technical-details').getAttribute('open'), '');
+      record.state = 'unknown';
+      await badge('Outcome unknown');
+      record.state = 'completed';
+      record.outcome = { status: 'completed', timestamp: new Date().toISOString() };
+      record.recording = { botId: 'b', recordingId: 'r', timestamp: new Date().toISOString(), storage: { provider: 's3', bucket: 'private', key: 'quarterly.mp4' } };
+      manifest = { originalState: 'running', correctionState: 'pending' } as never;
+      await badge('Transcribing');
+      await page.setViewportSize({ width: 1280, height: 900 });
+      if (artifacts) await page.screenshot({ path: join(artifacts, 'history-transcribing-desktop.png') });
+      manifest = { originalState: 'ready', correctionState: 'ready' } as never;
+      await badge('Done');
+      manifest = { originalState: 'failed', correctionState: 'skipped' } as never;
+      await badge('Transcription failed');
+      assert.equal(await row.count(), 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
   });
 });

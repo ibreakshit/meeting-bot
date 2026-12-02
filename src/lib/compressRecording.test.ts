@@ -139,6 +139,34 @@ test('durationless browser WebM staged under an MP4 extension is compressed to 7
   assert.deepEqual([video.width, video.height], [1280, 720]);
 });
 
+test('variable-rate VP9 retains video cadence and A/V timing in MP4', async () => {
+  const input = join(directory, 'variable.webm');
+  await media(['-f', 'lavfi', '-i', 'testsrc2=size=640x480:rate=20', '-f', 'lavfi', '-i',
+    'sine=sample_rate=48000', '-t', '2', '-vf', 'select=\'not(mod(n,3))+not(mod(n,7))\'',
+    '-r', '1000', '-fps_mode', 'passthrough', '-c:v', 'libvpx-vp9', '-lossless', '1',
+    '-deadline', 'realtime', '-cpu-used', '8', '-threads', '2', '-c:a', 'libopus', input]);
+  async function timing(file: string) {
+    const { stdout } = await execute('ffprobe', ['-v', 'error', '-show_packets', '-show_format',
+      '-show_entries', 'packet=codec_type,pts_time:format=duration', '-of', 'json', file]);
+    const data = JSON.parse(stdout) as { packets: { codec_type: string; pts_time: string }[]; format: { duration: string } };
+    return {
+      video: data.packets.filter(packet => packet.codec_type === 'video').map(packet => Number(packet.pts_time)).sort((a, b) => a - b),
+      audio: data.packets.filter(packet => packet.codec_type === 'audio').map(packet => Number(packet.pts_time)),
+      duration: Number(data.format.duration)
+    };
+  }
+  const original = await timing(input);
+  assert.ok(original.video.length > 10 && original.video.length < 40);
+  const output = await compressRecording(input, logger);
+  assert.ok(output, 'The fixture must produce a smaller MP4');
+  const encoded = await timing(output);
+  assert.equal(encoded.video.length, original.video.length);
+  assert.ok(Math.abs(encoded.duration - original.duration) < 0.1);
+  assert.ok(encoded.video.every((time, index) => Math.abs(time - original.video[index]) < 0.03));
+  const sync = ({ video, audio }: typeof original) => [video[0] - audio[0], video[video.length - 1] - audio[audio.length - 1]];
+  assert.ok(sync(encoded).every((offset, index) => Math.abs(offset - sync(original)[index]) < 0.05));
+});
+
 test('small portrait and non-square-pixel recordings retain display aspect ratio and optional audio', async () => {
   for (const fixture of [
     { name: 'portrait', width: 321, height: 641, sar: '1/1', aspect: 321 / 641 },

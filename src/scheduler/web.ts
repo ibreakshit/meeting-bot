@@ -1,4 +1,4 @@
-import { transcriptJobId } from '../transcription/queue';
+import { recordingProgress } from './processing';
 import { createTranscriptHandlers } from './transcripts';
 import type { TranscriptQueue } from '../transcription/queue';
 import type { TranscriptStorage } from '../transcription/storage';
@@ -6,7 +6,7 @@ import express, { ErrorRequestHandler, Request, RequestHandler, Response } from 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { createRecordingDownloadHandler, RecordingStorageClient } from './download';
-import { renderAccounts, renderBotSettings, renderHistory, renderSchedule } from './views';
+import { renderAccounts, renderBotSettings, renderHistory, renderHistoryRows, renderSchedule } from './views';
 import { getBotSettings, isValidBotName } from './settings';
 import { BotThumbnailStore, InvalidBotThumbnailError, validThumbnailId } from './thumbnails';
 import { InvalidManualInviteError, ManualInvitation } from './runtime';
@@ -164,7 +164,14 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
     await runtime.tick(); res.redirect(dashboardPath('/accounts'));
   }));
   dashboard.get('/', guard, asyncRoute(async (_req, res) => res.type('html').send(renderSchedule(store.read(), runtime.view(), await ledger.listDispatches(), config))));
-  dashboard.get('/history', guard, asyncRoute(async (_req, res) => res.type('html').send(renderHistory(await ledger.history(), config, await ledger.diagnostics?.() || []))));
+  dashboard.get('/history', guard, asyncRoute(async (req, res) => {
+    const records = await ledger.history();
+    const progress = new Map(await Promise.all(records.map(async record =>
+      [record.botId, await recordingProgress(record, config, deps.transcriptQueue)] as const)));
+    res.set('Cache-Control', 'private, no-store').type('html');
+    if (req.query.list === '1') return res.send(renderHistoryRows(records, config, progress));
+    res.send(renderHistory(records, config, await ledger.diagnostics?.() || [], progress));
+  }));
   dashboard.get('/accounts', guard, (_req, res) => res.type('html').send(renderAccounts(store.read(), basePath)));
   dashboard.get('/bot-settings', guard, (_req, res) => res.type('html').send(renderBotSettings(getBotSettings(store.read(), config.botName), basePath)));
   dashboard.get('/bot-settings/thumbnail/:thumbnailId', guard, serveThumbnail);
@@ -210,20 +217,7 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
   dashboard.get('/recordings/:botId/processing', guard, asyncRoute(async (req, res) => {
     const record = (await ledger.listDispatches()).find(item => item.botId === req.params.botId);
     if (!record) return res.status(404).json({ error: 'Meeting unavailable' });
-    const recording = record.recording;
-    const location = recording?.storage;
-    const recordingReady = Boolean(recording && !recording.locationConflict && location?.provider === 's3' && location.bucket === config.s3.bucket && location.key);
-    const stage = record.logs?.filter(log => log.category === 'RecordingProcessing').slice(-1)[0]?.subCategory;
-    // A terminal outcome or lost worker takes precedence over its last progress report.
-    const videoState = recordingReady ? 'ready' : record.outcome?.conflict || record.state === 'unknown' ? 'unknown'
-      : record.outcome?.status === 'failed' || stage === 'failed' ? 'failed'
-        : stage === 'encoding' || stage === 'uploading' ? stage : record.state === 'removed' || record.outcome ? 'unavailable' : 'waiting';
-    const manifest = recordingReady && recording && location?.key && deps.transcriptQueue
-      ? await deps.transcriptQueue.get(transcriptJobId({ botId: record.botId, recordingId: recording.recordingId, bucket: config.s3.bucket, key: location.key })) : null;
-    const pendingState = ['failed', 'unavailable', 'unknown'].includes(videoState) ? 'unavailable' : 'waiting';
-    res.json({ videoState, recordingReady,
-      originalState: manifest?.originalState || (config.transcriptionEnabled ? pendingState : 'unavailable'),
-      correctionState: manifest?.correctionState || (config.transcriptionEnabled ? pendingState : 'unavailable') });
+    res.json(await recordingProgress(record, config, deps.transcriptQueue));
   }));
   dashboard.get('/recordings/:botId/download', guard, createRecordingDownloadHandler({ config, s3: deps.s3, getRecording: async botId => (await ledger.listDispatches()).find(record => record.botId === botId)?.recording }));
   dashboard.get('/recordings/:botId/video', guard, createRecordingDownloadHandler({ config, s3: deps.s3, disposition: 'inline', getRecording: async botId => (await ledger.listDispatches()).find(record => record.botId === botId)?.recording }));

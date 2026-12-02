@@ -315,6 +315,34 @@ test('callbacks preserve attempts and metadata without manufacturing or downgrad
   assert.equal(stored.attempts?.length, 3);
 });
 
+test('recording reports index one History row and late stages cannot regress it', async () => {
+  const job = record();
+  await ledger.enqueue(job);
+  await ledger.observe(job.botId, { state: 'picked_up', workerId: '2' });
+  const report = (subCategory: string) => ledger.addLog({ botId: job.botId, eventId: 'fixture', provider: 'google',
+    category: 'RecordingProcessing', subCategory, level: 'info', message: subCategory });
+  assert.deepEqual(await ledger.history(), []);
+  await report('encoding');
+  await report('encoding');
+  let history = await ledger.history();
+  assert.deepEqual(history.map(row => row.botId), [job.botId]);
+  assert.deepEqual(history[0].logs?.map(log => log.subCategory), ['encoding']);
+  await report('uploading');
+  await report('encoding');
+  await ledger.observe(job.botId, { state: 'unknown', reason: 'worker unavailable' });
+  await report('failed');
+  history = await ledger.history();
+  assert.equal(history[0].state, 'unknown');
+  assert.deepEqual(history[0].logs?.map(log => log.subCategory), ['encoding', 'uploading']);
+  await pushResult(completion(job.botId));
+  await ledger.ingestResults();
+  await report('failed');
+  history = await ledger.history();
+  assert.deepEqual(history.map(row => row.botId), [job.botId]);
+  assert.equal(history[0].outcome?.status, 'completed');
+  assert.deepEqual(history[0].logs?.map(log => log.subCategory), ['encoding', 'uploading']);
+});
+
 test('permanent failure, late completion conflict and metadata conflicts retain all evidence', async () => {
   const job = record(); await ledger.enqueue(job);
   const failure = { ...completion(job.botId), status: 'failed', error: { type: 'LobbyTimeoutError', message: 'not admitted before timeout', retryable: false } };

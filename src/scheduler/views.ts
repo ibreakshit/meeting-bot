@@ -1,3 +1,5 @@
+import type { RecordingProgress } from './processing';
+import { historyRefreshScript } from './historyRefresh';
 import { renderTranscriptDrawer, transcriptDrawerScript, transcriptDrawerStyles } from './transcriptView';
 import type { BotSettings, DispatchRecord, RuntimeView, SchedulerConfig, SchedulerState } from './types';
 import { icon } from './icons';
@@ -106,6 +108,8 @@ small { font-size:13px }
 .provider-google svg { color:#00897b }
 .provider-microsoft svg { color:#6264a7 }
 .provider-zoom svg { color:#2d8cff }
+.badge.processing { background:var(--soft); color:var(--accent); border-color:transparent }
+.badge.processing::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor }
 .badge.good { background:var(--green-bg); color:var(--green); border-color:transparent }
 .badge.skip { background:var(--orange-bg); color:var(--orange); border-color:transparent }
 .badge.calendar-label { background:#e9edf3; color:#526078; border-color:transparent }
@@ -291,9 +295,12 @@ const timeFormats = {
   date: { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' },
   datetime: { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }
 };
-for (const time of document.querySelectorAll('time[data-format]')) {
-  time.textContent = new Intl.DateTimeFormat(undefined, timeFormats[time.dataset.format]).format(new Date(time.dateTime));
+function localizeTimes(root) {
+  for (const time of root.querySelectorAll('time[data-format]')) {
+    time.textContent = new Intl.DateTimeFormat(undefined, timeFormats[time.dataset.format]).format(new Date(time.dateTime));
+  }
 }
+localizeTimes(document);
 for (const label of document.querySelectorAll('[data-timezone]')) label.textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const inviteDialog = document.getElementById('invite-dialog');
 const inviteForm = document.getElementById('invite-form');
@@ -563,22 +570,39 @@ function historyResult(dispatch: DispatchRecord, config?: SchedulerConfig): { la
   return { label: 'Outcome unknown', description: 'A final result has not been confirmed. Check the worker before retrying this meeting.' };
 }
 
-function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig): string {
+function processingBadge(progress: RecordingProgress | undefined): string | undefined {
+  if (!progress) return;
+  const active = (label: string) => `<span class="badge processing">${label}</span>`;
+  const failed = (label: string) => `<span class="badge skip">${label}</span>`;
+  if (progress.videoState === 'encoding') return active('Compressing');
+  if (progress.videoState === 'uploading') return active('Uploading');
+  if (progress.videoState === 'failed') return failed('Processing failed');
+  if (!progress.recordingReady) return;
+  if (progress.originalState === 'failed') return failed('Transcription failed');
+  if (progress.originalState === 'waiting' || progress.originalState === 'queued' || progress.originalState === 'running') return active('Transcribing');
+  if (progress.correctionState === 'pending' || progress.correctionState === 'running') return active('Correcting transcript');
+  if (progress.correctionState === 'failed') return failed('Transcript correction failed');
+  return badge('Done', true);
+}
+
+function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig, progress?: RecordingProgress): string {
   const provider = { google: 'Google Meet', microsoft: 'Microsoft Teams', zoom: 'Zoom' }[dispatch.payload.provider];
   const result = historyResult(dispatch, config);
   const error = dispatch.outcome?.error;
+  const progressBadge = dispatch.state === 'unknown' || dispatch.outcome?.conflict || dispatch.outcome?.status === 'failed'
+    ? undefined : processingBadge(progress);
   const statusNames = { processing: 'Started', joined: 'Joined meeting', finished: 'Finished', failed: 'Failed' };
-  const attempts = dispatch.attempts?.length ? `<details><summary>Attempt history (${dispatch.attempts.length})</summary><p class="notice">These are worker progress reports. The result above reflects upload completion or the final failure.</p><ol class="attempt-list">${dispatch.attempts.map(attempt => `<li>${historyWhen(attempt.receivedAt)}${escape(attempt.status.map(status => statusNames[status] || status).join(' → '))}</li>`).join('')}</ol></details>` : '';
-  const logs = dispatch.logs?.length ? `<details><summary>Execution logs (${dispatch.logs.length})</summary>${dispatch.logs.map(log => `<p class="muted">${historyWhen(log.receivedAt)} · ${escape(log.level)} · ${escape(log.category)} / ${escape(log.subCategory)}</p><pre class="logs diagnostic-trace" tabindex="0" aria-label="Execution log">${diagnostic(log.message, config)}</pre>`).join('')}</details>` : '';
+  const attempts = dispatch.attempts?.length ? `<details data-history-panel="attempts"><summary>Attempt history (${dispatch.attempts.length})</summary><p class="notice">These are worker progress reports. The badge above shows the latest processing stage or final result.</p><ol class="attempt-list">${dispatch.attempts.map(attempt => `<li>${historyWhen(attempt.receivedAt)}${escape(attempt.status.map(status => statusNames[status] || status).join(' → '))}</li>`).join('')}</ol></details>` : '';
+  const logs = dispatch.logs?.length ? `<details data-history-panel="logs"><summary>Execution logs (${dispatch.logs.length})</summary>${dispatch.logs.map(log => `<p class="muted">${historyWhen(log.receivedAt)} · ${escape(log.level)} · ${escape(log.category)} / ${escape(log.subCategory)}</p><pre class="logs diagnostic-trace" tabindex="0" aria-label="Execution log">${diagnostic(log.message, config)}</pre>`).join('')}</details>` : '';
   const latePickup = dispatch.firstObservedAt !== undefined && dispatch.firstObservedAt >= dispatch.scheduledEnd ? dispatch.firstObservedAt : undefined;
-  return `<article class="history-entry">
+  return `<article class="history-entry" data-history-id="${escape(dispatch.botId)}">
     <h2>${escape(dispatch.meetingTitle?.trim() || (dispatch.source === 'manual' ? manualTitle(dispatch) : provider))}</h2>
     <p class="muted">${historyWhen(dispatch.scheduledStart)} - ${historyWhen(dispatch.scheduledEnd)}</p>
-    <div class="detail">${badge(result.label, result.positive)}${dispatch.workerId ? `<span>Worker ${escape(dispatch.workerId)}</span>` : ''}</div>
-    ${result.description ? `<p class="failure-summary">${escape(result.description)}</p>` : ''}
+    <div class="detail" aria-live="polite">${progressBadge || badge(result.label, result.positive)}${dispatch.workerId ? `<span>Worker ${escape(dispatch.workerId)}</span>` : ''}</div>
+    ${!progressBadge && result.description ? `<p class="failure-summary">${escape(result.description)}</p>` : ''}
     ${latePickup !== undefined ? `<p class="banner">Possible late pickup: the worker was first observed holding this job at ${historyWhen(latePickup)}. Exact pickup time is unknown.</p>` : ''}
     ${dispatch.recording ? recordingLink(dispatch, config, true) : `<p><button type="button" data-meeting-bot="${escape(dispatch.botId)}" aria-haspopup="dialog" aria-controls="transcript-drawer">View meeting</button></p>`}
-    <details class="technical-details"><summary>Technical details</summary>
+    <details class="technical-details" data-history-panel="technical"><summary>Technical details</summary>
       <p class="execution-id">Bot ID: ${escape(dispatch.botId)}${dispatch.payload.eventId ? `<br>Calendar event ID: ${escape(dispatch.payload.eventId)}` : ''}</p>
       ${dispatch.outcome ? `<p>Result reported: ${historyWhen(Date.parse(dispatch.outcome.timestamp))}</p>` : ''}
       ${dispatch.reason ? `<p>${diagnostic(dispatch.reason, config)}</p>` : ''}
@@ -588,16 +612,21 @@ function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig): strin
   </article>`;
 }
 
-export function renderHistory(dispatches: DispatchRecord[], config?: SchedulerConfig, archives: Array<{ kind: string }> = []): string {
+export function renderHistoryRows(dispatches: DispatchRecord[], config?: SchedulerConfig, progress?: ReadonlyMap<string, RecordingProgress>): string {
   const cutoff = Date.now() - 7 * 86400000;
-  const rows = dispatches.filter(dispatch => dispatch.pushedAt >= cutoff).sort((a, b) => b.pushedAt - a.pushedAt).map(dispatch => historyEntry(dispatch, config)).join('');
+  const rows = dispatches.filter(dispatch => dispatch.pushedAt >= cutoff).sort((a, b) => b.pushedAt - a.pushedAt)
+    .map(dispatch => historyEntry(dispatch, config, progress?.get(dispatch.botId))).join('');
+  return rows || `<section class="empty">${icon('clock')}<h2>No execution history yet</h2><p>Completed meetings appear here as their recordings are processed.</p><a class="button" href="${escape(config?.basePath || '')}/">View schedule</a></section>`;
+}
+
+export function renderHistory(dispatches: DispatchRecord[], config?: SchedulerConfig, archives: Array<{ kind: string }> = [], progress?: ReadonlyMap<string, RecordingProgress>): string {
   // Render only known diagnostic labels and counts; archive payloads stay server-side.
   const labels: Record<string, string> = { 'malformed result': 'Malformed results', 'unscheduled result': 'Unscheduled results', attempts: 'Unscheduled attempt reports', logs: 'Unscheduled logs', recording: 'Unscheduled recordings' };
   const counts = new Map<string, number>();
   for (const archive of archives) { const label = labels[archive.kind] || 'Other diagnostics'; counts.set(label, (counts.get(label) || 0) + 1); }
   const diagnostics = [...counts].map(([label, count]) => `<p>${label}: ${count} retained entries</p>`).join('');
   const transcriptUi = `<style>${transcriptDrawerStyles}</style>${renderTranscriptDrawer()}<script>${transcriptDrawerScript(config?.basePath || '')}</script>`;
-  return layout('History', 'Execution evidence and recordings from the past 7 days.', `${diagnostics ? `<section class="banner"><h2>Result diagnostics</h2>${diagnostics}</section>` : ''}<div class="history-list">${rows || `<section class="empty">${icon('clock')}<h2>No execution history yet</h2><p>Recordings and outcomes appear here as your meetings run.</p><a class="button" href="${escape(config?.basePath || '')}/">View schedule</a></section>`}</div>${transcriptUi}`, false, config?.basePath);
+  return layout('History', 'Execution evidence and recordings from the past 7 days.', `${diagnostics ? `<section class="banner"><h2>Result diagnostics</h2>${diagnostics}</section>` : ''}<div class="history-list" data-refresh-url="${escape(config?.basePath || '')}/history?list=1">${renderHistoryRows(dispatches, config, progress)}</div><script>${historyRefreshScript}</script>${transcriptUi}`, false, config?.basePath);
 }
 export function renderAccounts(state: SchedulerState, basePath = ''): string {
   // Older saved calendars lack Google's primary flag; their primary calendar ID is the account email.
