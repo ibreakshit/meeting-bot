@@ -119,6 +119,7 @@ for (const scenario of [
   { name: 'anonymous guests continue as guest before naming themselves', anonymous: true, devicePrompt: false, admissionPrompt: false, guestChooser: true },
   { name: 'Korean guests dismiss the device prompt and sign-in tip before asking to join', anonymous: true, devicePrompt: true, admissionPrompt: true, guestChooser: true, signInTip: true, korean: true, joinText: '참여 요청' },
   { name: 'Korean guests dismiss a device prompt that takes focus while they type their name', anonymous: true, devicePrompt: 'while typing', admissionPrompt: false, korean: true, joinText: '참여 요청' },
+  { name: 'Korean guests recognize the call by its leave button once admitted', anonymous: true, devicePrompt: false, admissionPrompt: false, korean: true, joinText: '참여 요청', koreanCall: true },
   { name: 'guests can submit when Meet adds device status to the join accessible name', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Ask to join', joinAccessibleName: 'Ask to join without microphone & camera' },
   { name: 'anonymous guests activate the German join button', anonymous: true, devicePrompt: false, admissionPrompt: false, joinText: 'Teilnahme erbitten' },
 ]) test(scenario.name, { timeout: 20_000 }, async t => {
@@ -162,7 +163,10 @@ for (const scenario of [
       }, true);
       const enterCall = () => {
         document.body.dataset.admitted = 'true';
-        document.body.innerHTML = '<button aria-label="People - 2 joined">People</button><button aria-label="Leave call">Leave call</button>';
+        // Korean guests see no People button, only the leave button.
+        document.body.innerHTML = ${JSON.stringify(scenario.koreanCall
+    ? '<button aria-label="통화에서 나가기">call_end</button>'
+    : '<button aria-label="People - 2 joined">People</button><button aria-label="Leave call">Leave call</button>')};
       };
       document.querySelector('#join').onclick = () => {
         if (document.querySelector('#device-prompt, #tip')) return;

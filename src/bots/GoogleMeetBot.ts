@@ -22,6 +22,10 @@ import { humanClick } from '../lib/humanCursor';
 import { describeMeetFocus, googleMeetControls, pressMeetControl, typeMeetName } from './googleMeetKeyboard';
 
 const KNOCK_INTERVAL_MS = 60_000;
+// The in-call leave button in each Meet language the bot's browsers use. Guests in the
+// Korean UI have no People button, so this is how they recognize the call.
+const MEET_LEAVE_CALL_SELECTOR = ['Leave call', 'Anruf verlassen', '통화에서 나가기', '통화 나가기', '통화 종료']
+  .map(label => `button[aria-label="${label}"]`).join(', ');
 const BLOCK_RETRY_WINDOW_MS = 10 * 60_000;
 
 class MeetAdmissionStoppedError extends WaitingAtLobbyRetryError {}
@@ -410,7 +414,7 @@ export class GoogleMeetBot extends MeetBotBase {
             }
 
             try {
-              callButtonElement = await this.page.locator('button[aria-label="Leave call"], button[aria-label="Anruf verlassen"], button[aria-label="통화 나가기"], button[aria-label="통화 종료"]').first().isVisible({ timeout: 500 }).catch(() => false);
+              callButtonElement = await this.page.locator(MEET_LEAVE_CALL_SELECTOR).first().isVisible({ timeout: 500 }).catch(() => false);
             } catch(e) {
               this._logger.error(
                 'wait error', { error: e }
@@ -434,7 +438,7 @@ export class GoogleMeetBot extends MeetBotBase {
                 // Additional check: Verify we can actually see participants (not just UI buttons)
                 // The "Leave call" button can exist even in lobby waiting state
                 try {
-                  const participantCountDetected = await this.page.evaluate(() => {
+                  const participantCountDetected = await this.page.evaluate((leaveCallSelector) => {
                     try {
                       // Look for People button with participant count
                       const peopleButton = document.querySelector('button[aria-label^="People"]');
@@ -468,7 +472,7 @@ export class GoogleMeetBot extends MeetBotBase {
                       }
 
                       // Fallback: Check for Leave call button which indicates we're in a call
-                      const leaveCallButton = document.querySelector('button[aria-label="Leave call"], button[aria-label="Anruf verlassen"], button[aria-label="통화 나가기"], button[aria-label="통화 종료"]');
+                      const leaveCallButton = document.querySelector(leaveCallSelector);
                       if (leaveCallButton) {
                         // If we have Leave call button AND no lobby mode text, we're likely in the call
                         const hasLobbyText = bodyText.includes('Asking to join') ||
@@ -484,7 +488,7 @@ export class GoogleMeetBot extends MeetBotBase {
                     } catch (e) {
                       return false;
                     }
-                  });
+                  }, MEET_LEAVE_CALL_SELECTOR);
 
                   if (participantCountDetected) {
                     this._logger.info('Google Meet Bot is entering the meeting...', { userId, teamId });
@@ -693,8 +697,8 @@ export class GoogleMeetBot extends MeetBotBase {
 
     // Inject the MediaRecorder code into the browser context using page.evaluate
     await this.page.evaluate(
-      async ({ teamId, duration, inactivityLimit, loneParticipantExitDelayMs, userId, slightlySecretId, activateInactivityDetectionAfter, activateInactivityDetectionAfterMinutes, mimeTypes }:
-      { teamId:string, userId: string, duration: number, inactivityLimit: number, loneParticipantExitDelayMs: number, slightlySecretId: string, activateInactivityDetectionAfter: string, activateInactivityDetectionAfterMinutes: number, mimeTypes: string[] }) => {
+      async ({ teamId, duration, inactivityLimit, loneParticipantExitDelayMs, userId, slightlySecretId, activateInactivityDetectionAfter, activateInactivityDetectionAfterMinutes, mimeTypes, leaveCallSelector }:
+      { teamId:string, userId: string, duration: number, inactivityLimit: number, loneParticipantExitDelayMs: number, slightlySecretId: string, activateInactivityDetectionAfter: string, activateInactivityDetectionAfterMinutes: number, mimeTypes: string[], leaveCallSelector: string }) => {
         let timeoutId: NodeJS.Timeout;
         let inactivitySilenceDetectionTimeout: NodeJS.Timeout;
         let isOnValidGoogleMeetPageInterval: NodeJS.Timeout;
@@ -1218,7 +1222,7 @@ export class GoogleMeetBot extends MeetBotBase {
 
                 // Check for basic Google Meet UI elements
                 const hasMeetElements = document.querySelector('button[aria-label="People"], button[aria-label^="People -"], button[aria-label="Personen"], button[aria-label^="Personen -"]') !== null ||
-                                      document.querySelector('button[aria-label="Leave call"], button[aria-label="Anruf verlassen"]') !== null;
+                                      document.querySelector(leaveCallSelector) !== null;
 
                 if (!hasMeetElements) {
                   console.warn('Google Meet UI elements not found - page may have changed state');
@@ -1265,7 +1269,8 @@ export class GoogleMeetBot extends MeetBotBase {
         slightlySecretId: this.slightlySecretId,
         activateInactivityDetectionAfterMinutes: config.activateInactivityDetectionAfter,
         activateInactivityDetectionAfter: new Date(new Date().getTime() + config.activateInactivityDetectionAfter * 60 * 1000).toISOString(),
-        mimeTypes
+        mimeTypes,
+        leaveCallSelector: MEET_LEAVE_CALL_SELECTOR,
       }
     );
   
