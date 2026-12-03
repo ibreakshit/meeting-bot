@@ -19,7 +19,8 @@ import { GOOGLE_LOBBY_MODE_HOST_TEXT, GOOGLE_REQUEST_DENIED, GOOGLE_REQUEST_TIME
 import { getRecordingMimeTypesForExtension } from '../lib/recording';
 import { getGoogleMeetDisplayName } from '../util/googleMeetDisplayName';
 import { humanClick } from '../lib/humanCursor';
-import { describeMeetFocus, googleMeetControls, pressMeetControl, typeMeetName } from './googleMeetKeyboard';
+import { googleMeetControls } from './googleMeetKeyboard';
+import { describeKeyboardFocus as describeMeetFocus, observePointerInput, pressControl as pressMeetControl, typeControl as typeMeetName } from '../lib/meetingKeyboard';
 import { startMeetCapture } from './googleMeetCapture';
 import { trackMeetParticipants } from './googleMeetParticipants';
 
@@ -168,18 +169,8 @@ export class GoogleMeetBot extends MeetBotBase {
       }
     };
 
-    let pointerEvents = 0;
-    await this.page.exposeBinding('__meetingBotObservedPointerInput', () => { pointerEvents++; });
-    await this.page.addInitScript(() => {
-      const report = (window as unknown as { __meetingBotObservedPointerInput(): Promise<void> }).__meetingBotObservedPointerInput;
-      const observe = (event: Event) => {
-        if (event.isTrusted) void report().catch(() => undefined);
-      };
-      for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel']) {
-        addEventListener(type, observe, { capture: true, passive: true });
-      }
-    });
-    const logKeyboardInput = () => this._logger.info('Google Meet admission input', { joinRequestAttempt, pointerEvents });
+    const pointerEvents = await observePointerInput(this.page);
+    const logKeyboardInput = () => this._logger.info('Google Meet admission input', { joinRequestAttempt, pointerEvents: pointerEvents() });
 
     this._logger.info('Navigating to Google Meet URL...');
     await navigateToMeeting();

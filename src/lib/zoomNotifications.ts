@@ -1,4 +1,5 @@
 import { Frame, Page } from 'playwright';
+import { pressControl } from './meetingKeyboard';
 
 /** Dismiss Zoom's known advisory overlays without touching meeting or recording controls. */
 export async function installZoomNoticeDismissal(frame: Frame | Page): Promise<() => Promise<void>> {
@@ -21,6 +22,7 @@ export async function installZoomNoticeDismissal(frame: Frame | Page): Promise<(
       hiddenPanels.delete(panel);
     };
     const dismissNotices = () => {
+      document.querySelectorAll('[data-meeting-bot-zoom-dismiss=ready]').forEach(button => button.removeAttribute('data-meeting-bot-zoom-dismiss'));
       for (const panel of hiddenPanels.keys()) {
         if (!panel.isConnected || !panel.matches(overlaySelector)) restorePanel(panel);
       }
@@ -47,9 +49,10 @@ export async function installZoomNoticeDismissal(frame: Frame | Page): Promise<(
             return isVisible(button) && (/^(close(?: notification)?|dismiss|[×✕x])$/i.test(label)
               || (isNotes && /^got it$/i.test(label)));
           });
-        dismissButton?.click();
-        // Some Zoom advice has no close control. Hide only that recognized overlay.
-        if (isVisible(panel)) {
+        if (dismissButton && !dismissButton.hasAttribute('data-meeting-bot-zoom-dismiss')) {
+          dismissButton.setAttribute('data-meeting-bot-zoom-dismiss', 'ready');
+        } else if (!dismissButton && isVisible(panel)) {
+          // Some Zoom advice has no close control. Hide only that recognized overlay.
           hiddenPanels.set(panel, {
             value: panel.style.getPropertyValue('display'),
             priority: panel.style.getPropertyPriority('display'),
@@ -71,6 +74,7 @@ export async function installZoomNoticeDismissal(frame: Frame | Page): Promise<(
       observer.disconnect();
       window.clearTimeout(pendingSweep);
       for (const panel of hiddenPanels.keys()) restorePanel(panel);
+      document.querySelectorAll('[data-meeting-bot-zoom-dismiss]').forEach(button => button.removeAttribute('data-meeting-bot-zoom-dismiss'));
       window.removeEventListener('pagehide', stop);
       delete noticeWindow.stopMeetingBotZoomNotices;
     };
@@ -83,7 +87,41 @@ export async function installZoomNoticeDismissal(frame: Frame | Page): Promise<(
     });
   });
 
+  const ready = frame.locator('[data-meeting-bot-zoom-dismiss=ready]:visible').first();
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  const sweep = async () => {
+    for (let attempts = 0; attempts < 10 && !stopped && await ready.isVisible(); attempts++) {
+      const button = await ready.elementHandle({ timeout: 500 });
+      if (!button) continue;
+      try {
+        await pressControl(ready);
+      } catch {
+        // A replaced or unreachable control should not interrupt the recording.
+      } finally {
+        await button.evaluate(element => {
+          if (element.hasAttribute('data-meeting-bot-zoom-dismiss')) {
+            element.setAttribute('data-meeting-bot-zoom-dismiss', 'attempted');
+          }
+        }).catch(() => undefined);
+        await button.dispose();
+      }
+    }
+  };
+  await sweep();
+  let pending: Promise<void> = Promise.resolve();
+  const schedule = () => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      pending = sweep().catch(() => undefined).then(schedule);
+    }, 300);
+    timer.unref();
+  };
+  schedule();
   return async () => {
+    stopped = true;
+    clearTimeout(timer);
+    await pending;
     // Recording normally closes the browser before this cleanup runs.
     await frame.evaluate(() => {
       (window as typeof window & { stopMeetingBotZoomNotices?: () => void }).stopMeetingBotZoomNotices?.();

@@ -1,6 +1,6 @@
 import { configureBotCameraControls, installBotCamera } from '../lib/botCamera';
-import { humanClick, humanType } from '../lib/humanCursor';
-import { errors, Page } from 'playwright';
+import { logKeyboardFailure, namedButton, observePointerInput, pressControl, typeControl, visibleControl } from '../lib/meetingKeyboard';
+import { Page } from 'playwright';
 import { JoinParams } from './AbstractMeetBot';
 import { BotStatus } from '../types';
 import config from '../config';
@@ -11,7 +11,6 @@ import { patchBotStatus } from '../services/botService';
 import { IUploader } from '../middleware/disk-uploader';
 import { Logger } from 'winston';
 import { retryActionWithWait } from '../util/resilience';
-import { uploadDebugImage } from '../services/bugService';
 import createBrowserContext, { closeBotBrowser } from '../lib/chromium';
 import { browserLogCaptureCallback } from '../util/logger';
 import { MICROSOFT_REQUEST_DENIED } from '../constants';
@@ -90,49 +89,30 @@ export class MicrosoftTeamsBot extends MeetBotBase {
   }
 
   private async joinMeeting({ url, name, bearerToken, thumbnailId, teamId, userId, eventId, botId, pushState, uploader }: JoinParams & { pushState(state: BotStatus): void }): Promise<void> {
-    const joinButtonSelectors = [
-      'button[aria-label="Join meeting from this browser"]',
-      'button[aria-label="Continue on this browser"]',
-      'button[aria-label="Join on this browser"]',
-      'button:has-text("Continue on this browser")',
-      'button:has-text("Join from browser")',
-    ];
-
-    const openPrejoin = async (page: Page, selectors: string[], timeoutMs: number, logPrefix: string): Promise<boolean> => {
-      const startedAt = Date.now();
-      const prejoin = page.locator('input[data-tid="prejoin-display-name-input"]:visible, #prejoin-join-button:visible').first();
-      for (const selector of selectors) {
-        this._logger.info(`${logPrefix}: checking selector`, { selector });
-      }
-
-      while ((Date.now() - startedAt) < timeoutMs) {
-        // Teams can open prejoin automatically, including while the launcher click is pending.
-        if (await prejoin.isVisible()) {
-          this._logger.info(`${logPrefix}: prejoin is already open`);
-          return true;
-        }
-        for (const selector of selectors) {
-          const button = page.locator(selector).first();
-          if (await button.isVisible({ timeout: 500 }).catch(() => false)) {
-            this._logger.info(`${logPrefix}: found button`, { selector });
-            const remainingMs = timeoutMs - (Date.now() - startedAt);
-            if (remainingMs <= 0) return false;
-            try {
-              await humanClick(button, { force: true, timeout: Math.min(1500, remainingMs) });
-              return true;
-            } catch (error) {
-              if (await prejoin.isVisible()) {
-                this._logger.info(`${logPrefix}: prejoin opened during the launcher click`);
-                return true;
-              }
-              if (!(error instanceof errors.TimeoutError)) throw error;
-            }
+    const nameField = (page: Page) => visibleControl(page,
+      page.getByRole('textbox', { name: /^(Your name|Enter your name|이름|이름 입력|이름을 입력하세요)[.!]?$/i })
+        .or(page.locator('input[data-tid="prejoin-display-name-input"]')));
+    const joinButton = (page: Page) => namedButton(page, /^(Join now|Join|Ask to join|Join meeting|지금 참가|지금 참여|참가|참여|참가 요청)$/i);
+    const leaveButton = (page: Page) => namedButton(page, /^(Leave(?: meeting)?|나가기|모임 나가기|통화 나가기)$/i);
+    const openPrejoin = async (page: Page, timeout: number) => {
+      const launcher = visibleControl(page, namedButton(page, /^(Join meeting from this browser|Continue on this browser|Join on this browser|Join from browser|이 브라우저에서 계속(?:하기)?|이 브라우저에서 (?:참가|참여)|브라우저에서 (?:참가|참여))$/i)
+        .or(page.getByRole('link', { name: /^(Continue on this browser|Join from browser|이 브라우저에서 계속(?:하기)?)$/i })));
+      const prejoin = visibleControl(page, nameField(page).or(joinButton(page)).or(page.locator('#prejoin-join-button')));
+      const deadline = Date.now() + timeout;
+      let activated = false;
+      while (Date.now() < deadline) {
+        if (await prejoin.isVisible() || await leaveButton(page).isVisible()) return;
+        if (!activated && await launcher.isVisible()) {
+          try {
+            await pressControl(launcher);
+            activated = true;
+          } catch (error) {
+            if (!(await prejoin.isVisible()) && await launcher.isVisible()) throw error;
           }
         }
         await page.waitForTimeout(500);
       }
-
-      return false;
+      throw new Error('Teams did not display a recognized prejoin screen');
     };
 
     if (config.teamsPrewarmEnabled) {
@@ -144,7 +124,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
         warmupPage = await createBrowserContext(url, this._correlationId, 'microsoft');
         this._logger.info('Pre-warming: Navigating to Teams meeting...');
         await warmupPage.goto(url, { waitUntil: 'domcontentloaded' });
-        await openPrejoin(warmupPage, joinButtonSelectors, 8000, 'Pre-warming');
+        await openPrejoin(warmupPage, 8000);
         await warmupPage.locator('input[data-tid="prejoin-display-name-input"]').waitFor({ state: 'visible', timeout: 8000 }).catch(() => undefined);
         this._logger.info('Pre-warming complete - dialogs triggered');
       } catch (error) {
@@ -168,197 +148,76 @@ export class MicrosoftTeamsBot extends MeetBotBase {
     this.page = await createBrowserContext(url, this._correlationId, 'microsoft');
     await installBotCamera(this.page, { thumbnailId, bearerToken, authBaseUrlV2: config.authBaseUrlV2 });
 
-    this._logger.info('Navigating to Microsoft Teams Meeting URL...');
-    await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+    const pointerEvents = await observePointerInput(this.page);
+    try {
+      await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+      await openPrejoin(this.page, 60_000);
 
-    // Try to find and click "Join from browser" button
-    this._logger.info('Waiting for Join meeting from browser button...');
-    const prejoinOpened = await openPrejoin(this.page, joinButtonSelectors, 60000, 'Join from browser');
+      if (!(await leaveButton(this.page).isVisible())) {
+        const target = nameField(this.page);
+        if (await target.isVisible() && !(await typeControl(target, name || 'ScreenApp Notetaker'))) {
+          throw new Error('Teams moved focus away from the guest name field');
+        }
 
-    if (!prejoinOpened) {
-      this._logger.info('Join from browser button not found, proceeding anyway...');
+        if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger, pressControl);
+        else await this.disablePrejoinDevices();
+
+        await retryActionWithWait('Activating the Teams join button', async () => {
+          const join = joinButton(this.page);
+          await join.waitFor({ timeout: 1000 });
+          await pressControl(join);
+        }, this._logger, 3, 15000);
+      }
+    } catch (error) {
+      await logKeyboardFailure(this.page, this.page, 'teams-keyboard-prejoin', error, this._logger, userId, botId);
+      this._logger.info('Teams admission input', { pointerEvents: pointerEvents() });
+      throw error;
     }
 
-    this._logger.info('Waiting for pre-join screen to load...');
-
-    // Try to fill name if input field exists (optional, won't fail if missing)
+    let lobbySeen = false;
     try {
-      this._logger.info('Looking for name input field...');
-
-      // Use the specific Teams pre-join name input selector
-      const nameInput = this.page.locator('input[data-tid="prejoin-display-name-input"]');
-
-      // Wait for the field to be visible
-      await nameInput.waitFor({ state: 'visible', timeout: 45000 });
-
-      this._logger.info('Found name input field, filling with bot name...');
-      await humanType(nameInput, name ? name : 'ScreenApp Notetaker');
-    } catch (err) {
-      this._logger.info('Name input field not found after 45s, skipping...', err instanceof Error ? err.message : String(err));
-    }
-
-    // Toggle off camera and mute microphone before joining
-    const toggleDevices = async () => {
-      try {
-        this._logger.info('Attempting to turn off camera and mute microphone...');
-
-        // Turn off camera
-        try {
-          const cameraSelectors = [
-            'input[data-tid="toggle-video"][checked]',
-            'input[type="checkbox"][title*="Turn camera off" i]',
-            'input[role="switch"][data-tid="toggle-video"]',
-            'button[aria-label*="Turn camera off" i]',
-            'button[aria-label*="Camera off" i]',
-          ];
-
-          for (const selector of cameraSelectors) {
-            const cameraButton = this.page.locator(selector).first();
-            const isVisible = await cameraButton.isVisible({ timeout: 1000 }).catch(() => false);
-            if (isVisible) {
-              const label = await cameraButton.getAttribute('aria-label');
-              this._logger.info(`Clicking camera toggle: ${label}`);
-              await humanClick(cameraButton);
-              await this.page.waitForTimeout(250);
-              break;
-            }
-          }
-        } catch (err) {
-          this._logger.info('Could not toggle camera', err instanceof Error ? err.message : String(err));
+      const lobby = visibleControl(this.page, this.page.getByText(/wait(?:ing)? (?:in the lobby|for .*let you in)|someone will let you in|로비에서 대기|입장을 허용/i));
+      const denied = visibleControl(this.page, this.page.getByText(MICROSOFT_REQUEST_DENIED));
+      const leave = leaveButton(this.page);
+      const deadline = Date.now() + config.joinWaitTime * 60 * 1000;
+      while (!(await leave.isVisible())) {
+        if (Date.now() >= deadline || await denied.isVisible()) throw new Error('Teams did not admit the bot');
+        if (!lobbySeen && await lobby.isVisible()) {
+          lobbySeen = true;
+          this._logger.info('Teams is waiting in the lobby');
         }
-
-        // Mute microphone
-        try {
-          const micSelectors = [
-            'input[data-tid="toggle-mute"]:not([checked])',
-            'input[type="checkbox"][title*="Mute mic" i]',
-            'input[role="switch"][data-tid="toggle-mute"]',
-            'button[aria-label*="Mute microphone" i]',
-            'button[aria-label*="Mute mic" i]',
-          ];
-
-          for (const selector of micSelectors) {
-            const micButton = this.page.locator(selector).first();
-            const isVisible = await micButton.isVisible({ timeout: 1000 }).catch(() => false);
-            if (isVisible) {
-              const label = await micButton.getAttribute('aria-label');
-              this._logger.info(`Clicking microphone toggle: ${label}`);
-              await humanClick(micButton);
-              await this.page.waitForTimeout(250);
-              break;
-            }
-          }
-        } catch (err) {
-          this._logger.info('Could not toggle microphone', err instanceof Error ? err.message : String(err));
-        }
-
-        this._logger.info('Finished toggling camera and microphone');
-      } catch (error) {
-        this._logger.warn('Error toggling devices', error instanceof Error ? error.message : String(error));
+        await this.page.waitForTimeout(500);
       }
-    };
-
-    if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger);
-    else await toggleDevices();
-
-    this._logger.info('Clicking the join button...');
-    await retryActionWithWait(
-      'Clicking the join button',
-      async () => {
-        // Try different possible button texts
-        const possibleTexts = [
-          'Join now',
-          'Join',
-          'Ask to join',
-          'Join meeting',
-        ];
-
-        let buttonClicked = false;
-
-        for (const text of possibleTexts) {
-          try {
-            const button = this.page.getByRole('button', { name: new RegExp(text, 'i') });
-            if (await button.isVisible({ timeout: 1000 }).catch(() => false)) {
-              await humanClick(button);
-              buttonClicked = true;
-              this._logger.info(`Successfully clicked "${text}" button`);
-              break;
-            }
-          } catch (err) {
-            this._logger.info(`Unable to click "${text}" button, trying next...`);
-          }
-        }
-
-        if (!buttonClicked) {
-          throw new Error('Unable to find any join button variant');
-        }
-      },
-      this._logger,
-      3,
-      15000,
-      async () => {
-        await uploadDebugImage(await this.page.screenshot({ type: 'png', fullPage: true }), 'join-button-click', userId, this._logger, botId);
-      }
-    );
-
-    // Do this to ensure meeting bot has joined the meeting
-    try {
-      const wanderingTime = config.joinWaitTime * 60 * 1000; // Give some time to be let in
-      const callButton = this.page.getByRole('button', { name: /Leave/i });
-      await callButton.waitFor({ timeout: wanderingTime });
       this._logger.info('Bot is entering the meeting...');
     } catch (error) {
-      const bodyText = await this.page.evaluate(() => document.body.innerText);
-
-      const userDenied = (bodyText || '')?.includes(MICROSOFT_REQUEST_DENIED);
-
-      this._logger.error('Cant finish wait at the lobby check', { userDenied, waitingAtLobbySuccess: false, bodyText });
-
-      this._logger.error('Closing the browser on error...', error);
-      await closeBotBrowser(this.page);
-
-      // Don't retry lobby errors - if user doesn't admit bot, retrying won't help
-      throw new WaitingAtLobbyRetryError('Microsoft Teams Meeting bot could not enter the meeting...', bodyText ?? '', false, 0);
+      const bodyText = await this.page.locator('body').innerText({ timeout: 1000 }).catch(() => '');
+      const userDenied = bodyText.includes(MICROSOFT_REQUEST_DENIED);
+      this._logger.error('Cannot finish waiting at the Teams lobby', { userDenied });
+      await logKeyboardFailure(this.page, this.page, 'teams-keyboard-lobby', error, this._logger, userId, botId);
+      if (!lobbySeen && !userDenied) throw error;
+      throw new WaitingAtLobbyRetryError('Microsoft Teams Meeting bot could not enter the meeting...', bodyText, false, 0);
+    } finally {
+      this._logger.info('Teams admission input', { pointerEvents: pointerEvents() });
     }
 
-    if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger);
+    if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger, pressControl);
     pushState('joined');
-
-    const dismissDeviceChecksAndNotifications = async () => {
-      const closeSelectors = ['button[aria-label=Close]:visible', 'button[title="Close"]:visible'];
-      const startedAt = Date.now();
-      let closeButtonsClicked = 0;
-      let emptyPasses = 0;
-
-      while ((Date.now() - startedAt) < 3000) {
-        let clickedOnPass = false;
-        for (const selector of closeSelectors) {
-          const visibleButtons = await this.page.locator(selector).all();
-          for (const btn of visibleButtons) {
-            try {
-              await humanClick(btn, { timeout: 1000 });
-              closeButtonsClicked++;
-              clickedOnPass = true;
-            } catch (err) {
-              this._logger.warn('Close button click failed, possibly already dismissed', { error: err });
-            }
-          }
-        }
-
-        if (!clickedOnPass) {
-          emptyPasses++;
-          if (emptyPasses >= 2) {
-            break;
-          }
-          await this.page.waitForTimeout(250);
-        } else {
+    const deadline = Date.now() + 3000;
+    const close = namedButton(this.page, /^(Close|닫기)$/i);
+    for (let emptyPasses = 0; emptyPasses < 2 && Date.now() < deadline;) {
+      if (await close.isVisible()) {
+        try {
+          await pressControl(close);
           emptyPasses = 0;
+        } catch (error) {
+          this._logger.warn('Teams notification could not be dismissed by keyboard', { error });
+          break;
         }
+      } else {
+        emptyPasses++;
       }
-
-      this._logger.info('Finished dismissing device checks and notifications', { closeButtonsClicked });
-    };
-    await dismissDeviceChecksAndNotifications();
+      await this.page.waitForTimeout(250);
+    }
 
     // Wait for mic to be fully muted and any initial beeps to stop
     if (config.teamsAudioStabilizationMs > 0) {
@@ -371,6 +230,17 @@ export class MicrosoftTeamsBot extends MeetBotBase {
     await this.recordMeetingPageWithFFmpeg({ teamId, userId, eventId, botId, uploader });
 
     pushState('finished');
+  }
+
+  private async disablePrejoinDevices(): Promise<void> {
+    const controls = [
+      { input: 'input[data-tid="toggle-video"]:checked', label: /^(Turn camera off|Camera off|카메라 끄기)(?:\s|$)/i },
+      { input: 'input[data-tid="toggle-mute"]:not(:checked)', label: /^(Mute (?:microphone|mic)|마이크 음소거)(?:\s|$)/i },
+    ];
+    for (const { input, label } of controls) {
+      const target = visibleControl(this.page, this.page.locator(input).or(namedButton(this.page, label)));
+      if (await target.isVisible() && await target.isEnabled()) await pressControl(target);
+    }
   }
 
   private async recordMeetingPageWithFFmpeg(

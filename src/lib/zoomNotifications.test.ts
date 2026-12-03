@@ -18,10 +18,16 @@ for (const embedded of [false, true]) test(`Zoom dismisses known overlays before
       <div id="recording" role="alert">This meeting is being recorded<button>OK</button></div>
       <aside id="chat">Please enable access to your microphone and camera for the best experience.<button aria-label="close">Close chat</button></aside>
       <button id="unrelated" aria-label="close">Close presentation</button>`);
+    await frame.evaluate(() => {
+      addEventListener('click', event => {
+        if (event.isTrusted && event.detail === 0) document.body.dataset.keyboardDismissals =
+          String(Number(document.body.dataset.keyboardDismissals ?? 0) + 1);
+      }, true);
+    });
     const stop = await installZoomNoticeDismissal(frame);
     for (const id of ['hardware', 'devices', 'notes', 'apps']) assert.equal(await frame.locator('#' + id).isVisible(), false, id);
     for (const id of ['presentation', 'recording', 'chat', 'unrelated']) assert.equal(await frame.locator('#' + id).isVisible(), true, id);
-    assert.equal(await frame.locator('#devices, #notes').count(), 0, 'Dismiss controls were clicked');
+    assert.equal(await frame.locator('body').getAttribute('data-keyboard-dismissals'), '2');
     await frame.locator('#hardware').evaluate(element => { element.textContent = 'This meeting is being recorded'; });
     await frame.locator('#hardware').waitFor({ state: 'visible' });
     await frame.evaluate(() => {

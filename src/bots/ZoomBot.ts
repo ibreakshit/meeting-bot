@@ -10,12 +10,11 @@ import { RecordingTask } from '../tasks/RecordingTask';
 import { ContextBridgeTask } from '../tasks/ContextBridgeTask';
 import { getWaitingPromise } from '../lib/promise';
 import createBrowserContext, { closeBotBrowser } from '../lib/chromium';
-import { uploadDebugImage } from '../services/bugService';
 import { Logger } from 'winston';
 import { handleUnsupportedMeetingError, handleWaitingAtLobbyError } from './MeetBotBase';
 import { ZOOM_REQUEST_DENIED } from '../constants';
 import { installZoomNoticeDismissal } from '../lib/zoomNotifications';
-import { humanClick, humanDismiss, humanMoveTo, humanType } from '../lib/humanCursor';
+import { logKeyboardFailure, namedButton, observePointerInput, pressControl, typeControl, visibleControl } from '../lib/meetingKeyboard';
 
 abstract class BotBase extends AbstractMeetBot {
   protected page: Page;
@@ -91,320 +90,25 @@ export class ZoomBot extends BotBase {
     this.page = await createBrowserContext(url, this._correlationId, 'zoom');
     await installBotCamera(this.page, { thumbnailId: params.thumbnailId, bearerToken: params.bearerToken, authBaseUrlV2: config.authBaseUrlV2 });
 
-    await this.page.route('**/*.exe', (route) => {
-      this._logger.info(`Detected .exe download: ${route.request().url()?.split('download')[0]}`);
-    });
-
-    this._logger.info('Navigating to Zoom Meeting URL...');
-    await this.page.goto(url, { waitUntil: 'domcontentloaded' });
-
-    // Accept cookies
-    try {
-      this._logger.info('Waiting for the "Accept Cookies" button...');
-      const acceptCookies = this.page.locator('button', { hasText: 'Accept Cookies' }).first();
-      await acceptCookies.waitFor({ timeout: 2500 });
-
-      this._logger.info('Clicking the "Accept Cookies" button...', await acceptCookies.count());
-      await humanClick(acceptCookies, { force: true });
-      
-    } catch (error) {
-      this._logger.info('Unable to accept cookies...', error);
-    }
-
-    const hasFocus = await this.page.evaluate(() => document.hasFocus());
-    this._logger.info(`Page focus status: ${hasFocus}`);
-
-    const attempts = 3;
-    let usingDirectWebClient = false;
-    // Zoom has shipped this as a "Join from your browser" link and a "Join from browser" button.
-    const joinFromBrowserLocator = () => this.page.locator('a, button').filter({ hasText: /Join from (your )?browser/i }).first();
-    const findAndEnableJoinFromBrowserButton = async (retry: number): Promise<boolean> => {
-      try {
-        if (retry >= attempts) {
-          return false;
-        }
-
-        const launchMeetingGetByRole = this.page.getByRole('button', { name: /Launch Meeting/i }).first();
-        this._logger.info('Does Launch Meeting exist', await launchMeetingGetByRole.isVisible({ timeout: 1000 }).catch(() => false));
-
-        const launchDownloadGetByRole = this.page.getByRole('button', { name: /Download Now/i }).first();
-        const launchDownloadVisible = await launchDownloadGetByRole.isVisible({ timeout: 1000 }).catch(() => false);
-        this._logger.info('Does Download Now exist', launchDownloadVisible);
-
-        if (launchDownloadVisible) {
-          this._logger.info('Click on Download Now...');
-          await humanClick(launchDownloadGetByRole, { force: true });
-        }
-
-        const joinFromBrowser = joinFromBrowserLocator();
-        await joinFromBrowser.waitFor({ timeout: 4000 });
-
-        if (await joinFromBrowser.isVisible({ timeout: 500 }).catch(() => false)) {
-          await humanClick(joinFromBrowser, { force: true });
-          return true;
-        }
-        else {
-          this._logger.info('Try to find the Join from your browser button again...', retry + 1);
-          return await findAndEnableJoinFromBrowserButton(retry + 1);
-        }
-      } catch(error) {
-        this._logger.info('Error on try find the web client', error);
-        if (retry >= attempts) {
-          return false;
-        }
-        return await findAndEnableJoinFromBrowserButton(retry + 1);
-      }
-    };
-
-    const visitWebClientByUrl = async (): Promise<boolean> => {
-      usingDirectWebClient = true;
-      try {
-        const wcUrl = new URL(url);
-        wcUrl.pathname = wcUrl.pathname.replace('/j/', '/wc/join/');
-        this._logger.info('Navigating to Zoom Web Client URL...', { wcUrl: wcUrl.toString(), botId: params.botId, userId: params.userId });
-        await this.page.goto(wcUrl.toString(), { waitUntil: 'domcontentloaded' });
-        return true;
-      } catch(err) {
-        usingDirectWebClient = false;
-        this._logger.info('Failed to access ZOOM web client by URL', { botId: params.botId, userId: params.userId });
-        return false;
-      }
-    };
-
-    const waitForJoinFromBrowserNav = async (): Promise<boolean> => {
-      try {
-        const maxAttempts = 10;
-        let attempt = 0;
-
-        const navPromise = new Promise<boolean>((foundResolver) => {
-          const interv = setInterval(async () => {
-            if (attempt >= maxAttempts) {
-              clearInterval(interv);
-              foundResolver(false);
-              return;
-            }
-
-            try {
-              const joinFromBrowser = joinFromBrowserLocator();
-              if (await joinFromBrowser.isVisible({ timeout: 500 }).catch(() => false)) {
-                this._logger.info('Waiting for zoom navigation to meeting page...', params.userId);
-              }
-              else {
-                clearInterval(interv);
-                foundResolver(true);
-              }
-            }
-            catch(e) {
-              if (e?.name === 'TimeoutError') {
-                this._logger.info('Join from your browser is no longer present on page...', params.userId);
-                clearInterval(interv);
-                foundResolver(true);
-                return;
-              }
-              this._logger.info('An error happened while waiting for zoom navigation to finish', e);
-              if (attempt >= maxAttempts) {
-                clearInterval(interv);
-                foundResolver(false);
-                return;
-              }
-            }
-            attempt += 1;
-          }, 1000);
-        });
-        const success = await navPromise;
-        return success;
-      } catch(err) {
-        this._logger.info('Zoom error: Unable to move forward from Join from your browser', params.userId);
-        return false;
-      }
-    };
-
-    // Join from browser
-    this._logger.info('Waiting for Join from your browser to be visible...');
-    const foundAndClickedJoinFromBrowser = await findAndEnableJoinFromBrowserButton(0);
-    
-    let navSuccess = false;
-    if (foundAndClickedJoinFromBrowser) {
-      this._logger.info('Verify the meeting web client is visible...');
-      // Ensure the page has navigated to the web client...
-      navSuccess = await waitForJoinFromBrowserNav();
-    }
-    
-    if (!foundAndClickedJoinFromBrowser || !navSuccess) {
-      await uploadDebugImage(await this.page.screenshot({ type: 'png', fullPage: true }), 'enable-join-from-browser', params.userId, this._logger, params.botId);
-      this._logger.info('Failed to enable Join from your browser button...', params.userId);
-      this._logger.info('Zoom Bot will now attempt to access the Web Client by URL...', params.userId);
-      const canAccess = await visitWebClientByUrl();
-      if (!canAccess) {
-        await uploadDebugImage(await this.page.screenshot({ type: 'png', fullPage: true }), 'direct-access-webclient', params.userId, this._logger, params.botId);
-        throw new Error('Unable to join meeting after trying to access the web client by /wc/join/');
-      }
-    }
-
-    this._logger.info('Heading to the web client...', { usingDirectWebClient });
-
-    let iframe: Frame | Page = this.page;
-    const apps: ('app' | 'iframe')[] = [];
-    const detectAppContainer = async (startWith: 'app' | 'iframe'): Promise<boolean> => {
-      try {
-        if (apps.includes('app') && apps.includes('iframe')) {
-          return false;
-        }
-
-        apps.push(startWith);
-        if (startWith === 'app') {
-          const input = await this.page.waitForSelector('input[type="text"]:visible', { timeout: 30000 });
-          const join = this.page.locator('button', { hasText: /Join/i }).first();
-          await join.waitFor({ timeout: 15000 });
-          this._logger.info('App container...', { input: input !== null, join: join !== null });
-          if (input && join) {
-            iframe = this.page;
-          } else {
-            return await detectAppContainer('iframe');
-          }
-        }
-
-        if (startWith === 'iframe') {
-          const iframeElementHandle = await this.page.waitForSelector('iframe#webclient', { timeout: 30000, state: 'attached' });
-          this._logger.info('Iframe container...', await iframeElementHandle?.getAttribute('id'));
-          const contentFrame = await iframeElementHandle.contentFrame();
-          if (contentFrame) {
-            iframe = contentFrame;
-          } else {
-            return await detectAppContainer('app');
-          }
-        }
-
-        return true;
-      } catch(err) {
-        this._logger.info('Cannot detect the App container for Zoom Web Client', startWith, err);
-        await uploadDebugImage(await this.page.screenshot({ type: 'png', fullPage: true }), 'detect-app-container', params.userId, this._logger, params.botId);
-        return await detectAppContainer(startWith === 'app' ? 'iframe' : 'app');
-      }
-    };
-
-    const foundAppContainer = await detectAppContainer(usingDirectWebClient ? 'app' : 'iframe');
-
-    if (!iframe || !foundAppContainer) {
-      throw new Error(`Failed to get the Zoom PWA iframe on user ${params.userId}`);
-    }
-
-    // Both prompts share a button label. Wait for each distinct question to
-    // disappear so slow dismissal cannot cause repeated clicks or block the next prompt.
-    const prejoin = iframe === this.page ? this.page : this.page.frameLocator('iframe#webclient');
-    for (const question of ['Do you want people to see you in the meeting?', 'Do you want people to hear you in the meeting?']) {
-      await this.page.addLocatorHandler(prejoin.getByText(question, { exact: true }), async () => {
-        this._logger.info('Continuing past Zoom microphone and camera prompt...', { question });
-        await humanDismiss(prejoin.getByText('Continue without microphone and camera', { exact: true }));
-      });
-    }
-
-    this._logger.info('Waiting for the input field to be visible...');
-    // The web client also renders hidden text inputs; wait for one a person could type into.
-    await iframe.waitForSelector('input[type="text"]:visible', { timeout: 60000 });
-
-    // Links without an embedded pwd show a passcode field above the name; fill both top to bottom.
-    const passcodeInput = iframe.locator('#input-for-pwd');
-    if (await passcodeInput.isVisible()) {
-      if (!params.passcode) throw new UnsupportedMeetingError('Zoom meeting requires a passcode, but none was provided', null);
-      this._logger.info('Entering the meeting passcode...');
-      await humanType(passcodeInput, params.passcode);
-    }
-    const nameById = iframe.locator('#input-for-name');
-    const nameInput = await nameById.count() ? nameById : iframe.locator('input[type="text"]:visible').first();
-
-    this._logger.info('Filling the input field with the name...');
-    await humanType(nameInput, name ? name : 'ScreenApp Notetaker');
-
-    if (params.thumbnailId) await configureBotCameraControls(iframe, 'zoom', this._logger);
-    this._logger.info('Clicking the "Join" button...');
-    const joinButton = iframe.locator('button', { hasText: 'Join' }).first();
-    await joinButton.waitFor({ timeout: 15000 });
-    await humanClick(joinButton, { timeout: 15000 });
-
-    // Wait in waiting room
-    try {
-      const wanderingTime = config.joinWaitTime * 60 * 1000; // Give some time to be let in
-
-      let waitTimeout: NodeJS.Timeout;
-      let waitInterval: NodeJS.Timeout;
-      const waitAtLobbyPromise = new Promise<boolean>((resolveMe) => {
-        waitTimeout = setTimeout(() => {
-          clearInterval(waitInterval);
-          resolveMe(false);
-        }, wanderingTime);
-
-        waitInterval = setInterval(async () => {
-          try {
-            const footerInfo = await iframe.locator('#wc-footer');
-            await footerInfo.waitFor({ state: 'attached' });
-            const footerText = await footerInfo?.innerText();
-
-            const tokens1 = footerText.split('\n');
-            const tokens2 = footerText.split(' ');
-            const tokens = tokens1.length > tokens2.length ? tokens1 : tokens2;
-  
-            const filtered: string[] = [];
-            for (const tok of tokens) {
-              if (!tok) continue;
-              if (!Number.isNaN(Number(tok.trim())))
-                filtered.push(tok);
-              else if (tok.trim().toLowerCase() === 'participants') {
-                filtered.push(tok.trim().toLowerCase());
-                break;
-              }
-            }
-            const joinedText = filtered.join('');
-
-            if (joinedText === 'participants') 
-              return;
-
-            const isValid = joinedText.match(/\d+(.*)participants/i);
-            if (!isValid) {
-              return;
-            }
-
-            const num = joinedText.match(/\d+/);
-            this._logger.info('Final Number of participants while waiting...', num);
-            if (num && Number(num[0]) === 0)
-              this._logger.info('Waiting on host...');
-            else {
-              clearInterval(waitInterval);
-              clearTimeout(waitTimeout);
-              resolveMe(true);
-            }
-          } catch(e) {
-            // Do nothing
-          }
-        }, 2000);
-      });
-
-      const joined = await waitAtLobbyPromise;
-      if (!joined) {
-        const bodyText = await this.page.evaluate(() => document.body.innerText);
-
-        const userDenied = (bodyText || '')?.includes(ZOOM_REQUEST_DENIED);
-
-        this._logger.error('Cant finish wait at the lobby check', { userDenied, waitingAtLobbySuccess: joined, bodyText });
-
-        // Don't retry lobby errors - if user doesn't admit bot, retrying won't help
-        throw new WaitingAtLobbyRetryError('Zoom bot could not enter the meeting...', bodyText ?? '', false, 0);
-      }
-
-      if (params.thumbnailId) await configureBotCameraControls(iframe, 'zoom', this._logger);
-      this._logger.info('Bot is entering the meeting after wait room...');
-    } catch (error) {
-      this._logger.info('Closing the browser on error...', error);
-      await closeBotBrowser(this.page);
-
-      throw error;
-    }
-
+    const pointerEvents = await observePointerInput(this.page);
+    await this.page.route('**/*.exe', route => route.abort());
+    let client: Page | Frame = this.page;
     let stopDismissingNotices: (() => Promise<void>) | undefined;
     try {
-      // Clear hover tooltips and dismiss advisory overlays before the first captured frame.
-      await humanMoveTo(this.page, { x: 0, y: 0 });
-      stopDismissingNotices = await installZoomNoticeDismissal(iframe);
+      await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+      client = await this.openWebClient(url);
+      await this.submitPrejoin(client, name || 'ScreenApp Notetaker', params.passcode, !!params.thumbnailId);
+      await this.waitForAdmission(client);
+      if (params.thumbnailId) await configureBotCameraControls(client, 'zoom', this._logger, pressControl);
+    } catch (error) {
+      await logKeyboardFailure(this.page, client, 'zoom-keyboard-join', error, this._logger, params.userId, params.botId);
+      throw error;
+    } finally {
+      this._logger.info('Zoom admission input', { pointerEvents: pointerEvents() });
+    }
+
+    try {
+      stopDismissingNotices = await installZoomNoticeDismissal(client);
     } catch (error) {
       this._logger.warn('Unable to install Zoom advisory notification cleanup', { error });
     }
@@ -418,6 +122,159 @@ export class ZoomBot extends BotBase {
     }
 
     pushState('finished');
+  }
+
+  private async checkJoinWall(root: Page | Frame): Promise<void> {
+    const captcha = visibleControl(root, root.locator('iframe[title*="captcha" i], input[name="captcha"]')
+      .or(root.getByText(/verify (?:that )?you are (?:a )?human|complete the captcha|로봇이 아닙니다|사람인지 확인/i)));
+    if (await captcha.isVisible()) throw new UnsupportedMeetingError('Zoom requires CAPTCHA verification', null);
+    const signIn = visibleControl(root, root.getByText(/sign in to join|sign in with an authorized account|only authenticated users can join|로그인해야 (?:참가|참여)|로그인하여 (?:참가|참여)|인증된 사용자만/i));
+    if (/\/(?:signin|sign-in|login)(?:[/?#]|$)/i.test(new URL(root.url()).pathname) || await signIn.isVisible()) {
+      throw new UnsupportedMeetingError('Zoom requires sign-in to join', null);
+    }
+  }
+
+  private zoomName(root: Page | Frame) {
+    return visibleControl(root, root.locator('#input-for-name')
+      .or(root.getByRole('textbox', { name: /^(?:Your Name|Display Name|Name|이름|표시 이름)$/i })));
+  }
+
+  private zoomJoin(root: Page | Frame) {
+    return namedButton(root, /^(?:Join(?: Meeting)?|참가(?:하기)?|참여(?:하기)?)$/i);
+  }
+
+  private async openWebClient(url: string): Promise<Page | Frame> {
+    const page = this.page;
+    const browserLabel = /^(?:Join from (?:your )?browser|브라우저에서 (?:참가|참여)(?:하기)?|브라우저로 (?:참가|참여))$/i;
+    const browserJoin = visibleControl(page, namedButton(page, browserLabel)
+      .or(page.getByRole('link', { name: browserLabel })));
+    const cookies = namedButton(page, /^(?:Accept (?:All )?Cookies|쿠키 (?:허용|수락)|모든 쿠키 (?:허용|수락))$/i);
+    const download = namedButton(page, /^(?:Download Now|지금 다운로드)$/i);
+    const launcher = namedButton(page, /^(?:Launch Meeting|회의 시작|회의 실행)$/i);
+    let deadline = Date.now() + 3 * 4000;
+    let browserActivated = false;
+    let downloadActivated = false;
+    let cookiesAccepted = false;
+    let launcherSeen = false;
+    let triedDirect = false;
+    while (Date.now() < deadline) {
+      await this.checkJoinWall(page);
+      if (!cookiesAccepted && await cookies.isVisible()) {
+        await pressControl(cookies);
+        cookiesAccepted = true;
+        continue;
+      }
+      const frame = page.frames().find(candidate => candidate !== page.mainFrame() && candidate.name() === 'webclient');
+      if (frame) return frame;
+      if (await this.zoomName(page).isVisible() || await this.zoomJoin(page).isVisible() ||
+          await page.locator('#wc-footer:visible').isVisible()) return page;
+
+      if (!browserActivated && await browserJoin.isVisible()) {
+        await pressControl(browserJoin);
+        browserActivated = true;
+        deadline = Date.now() + 10_000;
+      } else if (!downloadActivated && await download.isVisible()) {
+        await pressControl(download);
+        downloadActivated = true;
+      }
+      launcherSeen ||= browserActivated || downloadActivated || await launcher.isVisible();
+      if (Date.now() + 250 >= deadline && launcherSeen && !triedDirect) {
+        // Some launchers offer only the desktop app. Preserve the browser-client fallback.
+        const webUrl = new URL(url);
+        if (webUrl.pathname.startsWith('/j/')) {
+          triedDirect = true;
+          webUrl.pathname = webUrl.pathname.replace('/j/', '/wc/join/');
+          await page.goto(webUrl.href, { waitUntil: 'domcontentloaded' });
+          deadline = Date.now() + 30_000;
+        }
+      }
+      await page.waitForTimeout(250);
+    }
+    throw new Error('Zoom did not display a recognized launcher or web client');
+  }
+
+  private async submitPrejoin(root: Page | Frame, name: string, passcode: string | undefined, thumbnail: boolean): Promise<void> {
+    const dismissLabel = /^(?:Continue without microphone and camera|마이크와 카메라 없이 계속(?:하기)?)$/i;
+    const dismiss = visibleControl(root, namedButton(root, dismissLabel).or(root.getByRole('link', { name: dismissLabel })));
+    const passcodeInput = visibleControl(root, root.locator('#input-for-pwd')
+      .or(root.getByRole('textbox', { name: /^(?:Meeting Passcode|Passcode|회의 암호|암호)$/i })));
+    const namedInput = this.zoomName(root);
+    const unnamedInput = visibleControl(root, root.getByRole('textbox', { name: '', exact: true })
+      .and(root.locator('input[type="text"]:not(#input-for-pwd):not([readonly])')));
+    const join = this.zoomJoin(root);
+    const deadline = Date.now() + 60_000;
+    let cameraConfigured = false;
+    const checkWall = () => this.checkJoinWall(root);
+    while (Date.now() < deadline) {
+      await checkWall();
+      if (await dismiss.isVisible()) {
+        const prompt = visibleControl(root, root.getByText(/Do you want people to (?:see|hear) you in the meeting\?|회의에서.*(?:보이|들리)/i));
+        const closing = await (await prompt.isVisible() ? prompt : dismiss).elementHandle({ timeout: 1000 });
+        if (!closing) continue;
+        try {
+          await pressControl(dismiss, checkWall);
+          await closing.waitForElementState('hidden', { timeout: 5000 });
+        } finally {
+          await closing.dispose();
+        }
+        continue;
+      }
+      if (await root.locator('#wc-footer:visible').isVisible()) return;
+      if (await passcodeInput.isVisible()) {
+        if (!passcode) throw new UnsupportedMeetingError('Zoom meeting requires a passcode, but none was provided', null);
+        if (await passcodeInput.inputValue() !== passcode) {
+          await typeControl(passcodeInput, passcode, checkWall);
+          continue;
+        }
+      }
+      const nameInput = await namedInput.isVisible() ? namedInput : unnamedInput;
+      if (await nameInput.isVisible() && await nameInput.inputValue() !== name) {
+        await typeControl(nameInput, name, checkWall);
+        continue;
+      }
+      if (await join.isVisible() && await join.isEnabled() && await nameInput.isVisible()) {
+        if (thumbnail && !cameraConfigured) {
+          await configureBotCameraControls(root, 'zoom', this._logger, pressControl);
+          cameraConfigured = true;
+          continue;
+        }
+        await pressControl(join, checkWall);
+        return;
+      }
+      await this.page.waitForTimeout(250);
+    }
+    throw new Error('Zoom did not display a usable prejoin form');
+  }
+
+  private async waitForAdmission(client: Page | Frame): Promise<void> {
+    const lobby = visibleControl(client, client.getByText(/waiting room|wait for the host|host will let you in|대기실|호스트가.*(?:참가|입장)/i));
+    const audio = namedButton(client, /^(?:Join (?:Audio )?(?:by|with) Computer(?: Audio)?|Computer Audio로 참가|컴퓨터 오디오로 참가|컴퓨터 오디오로 참여)$/i);
+    const leave = namedButton(client, /^(?:Leave(?: Meeting)?|나가기|회의 나가기)$/i);
+    const footer = client.locator('#wc-footer:visible').first();
+    const start = Date.now();
+    let lobbySeen = false;
+    let audioActivated = false;
+    while (Date.now() - start < config.joinWaitTime * 60 * 1000) {
+      await this.checkJoinWall(client);
+      if (await client.getByText(ZOOM_REQUEST_DENIED).first().isVisible()) break;
+      if (!audioActivated && await audio.isVisible()) {
+        await pressControl(audio);
+        audioActivated = true;
+      }
+      if (await leave.isVisible() || (await footer.isVisible() &&
+          /(?:[1-9]\d*)\s*(?:participants\b|참가자|명)|참가자\s*[1-9]\d*/i.test(await footer.innerText({ timeout: 1000 })))) {
+        this._logger.info('Bot is entering the Zoom meeting after the waiting room');
+        return;
+      }
+      if (!lobbySeen && await lobby.isVisible()) {
+        lobbySeen = true;
+        this._logger.info('Zoom is waiting for admission');
+      }
+      await this.page.waitForTimeout(2000);
+    }
+    const bodyText = await client.locator('body').innerText({ timeout: 1000 }).catch(() => '');
+    if (!lobbySeen && !bodyText.includes(ZOOM_REQUEST_DENIED)) throw new Error('Zoom did not display an admission screen');
+    throw new WaitingAtLobbyRetryError('Zoom bot could not enter the meeting...', bodyText, false, 0);
   }
 
   private async recordMeetingPage(params: JoinParams): Promise<void> {
