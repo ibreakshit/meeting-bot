@@ -24,6 +24,10 @@ function effectiveOverride(keys: string[], overrides: SchedulerState['overrides'
 const lexicalOrder = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 const primaryOrder = (a: EventMember, b: EventMember): number => a.start - b.start || lexicalOrder(a.event.id, b.event.id) || lexicalOrder(a.calendarKey, b.calendarKey);
 
+export function joinNowMember(group: MeetingGroup): EventMember | undefined {
+  return group.primary || group.members.find(member => member.link);
+}
+
 export function buildGroups(state: SchedulerState, now: number, maxAgeSeconds: number, aliases: string[]): MeetingGroup[] {
   const owners = ownerIdentities(state, aliases);
   const members: EventMember[] = state.calendars.flatMap(calendar => calendar.events.map(event => {

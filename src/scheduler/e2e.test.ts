@@ -264,4 +264,30 @@ test('scheduler HTTP, private recordings and two Redis workers preserve dispatch
   assert.equal(afterRestart.filter(job => job.memberInstanceKeys.some(key => first.memberInstanceKeys.includes(key))).length, 1);
   assert.equal((await ledger.processingPayloads())['1'].length, 1);
   assert.equal((await ledger.processingPayloads())['2'].length, 1);
+
+  const joinDashboard = createServer(createSchedulerApp({ config, store: reloadedStore, ledger, google, crypto, runtime, s3 }));
+  servers.push(joinDashboard);
+  const joinBase = await listen(joinDashboard);
+  config.baseUrls.push(joinBase);
+  await reloadedStore.update(state => {
+    const revision = ++state.overrideRevision;
+    for (const key of group.memberKeys) state.overrides[key] = { mode: 'skip', revision };
+  });
+  await runtime.tick();
+  const joinPath = `/groups/${encodeURIComponent(group.id)}/join-now`;
+  const joinNow = () => fetch(joinBase + joinPath, { method: 'POST', headers: { Cookie: ownerCookie, Origin: joinBase, 'X-Scheduler-Request': '1' } });
+  for (const response of await Promise.all([joinNow(), joinNow()])) {
+    assert.equal(response.status, 200);
+    assert.match((await response.json()).meetingRow, />Queued<\/button>/);
+  }
+  const [immediate] = (await ledger.listDispatches()).filter(job => String(job.source) === 'join-now');
+  assert.ok(immediate);
+  assert.equal(immediate.payload.eventId, pending.payload.eventId);
+  assert.equal(immediate.meetingTitle, pending.meetingTitle);
+  assert.deepEqual(immediate.calendarContext, pending.calendarContext);
+  assert.equal((await ledger.pendingPayloads()).size, 1);
+  await runtime.tick();
+  assert.deepEqual([...await ledger.pendingPayloads()], [immediate.serializedPayload]);
+  assert.equal(runtime.view().groups.find(item => item.id === group.id)?.override?.mode, 'skip');
+
 });

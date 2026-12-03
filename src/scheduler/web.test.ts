@@ -59,7 +59,7 @@ function fixture() {
     let identity: OAuthIdentity = { id: 'owner', email: 'owner@example.com', refreshToken: 'refresh', scopes: ['openid', 'email', 'https://www.googleapis.com/auth/calendar.events.readonly', 'https://www.googleapis.com/auth/calendar.calendarlist.readonly'] };
     const deps: SchedulerWebDependencies = { config, crypto, store: { read: () => structuredClone(state), update: async (fn) => { if (fail)
                 throw Error('disk'); await fn(state); } }, ledger: { listDispatches: async () => [], history: async () => [], addAttempt: async (v) => { if (fail)
-                throw Error('redis'); reports.push(v); }, addLog: async (v) => reports.push(v), addRecording: async (v) => reports.push(v) }, google: { authorizationUrl: (_f: string, _r: string, s: string) => `https://accounts.google.com/?state=${s}`, completeOAuth: async () => identity, listCalendars: async () => [{ id: 'c', summary: 'Work', timeZone: 'UTC' }], revokeAccount: async () => undefined }, runtime: { view: () => ({ ready: true, groups: [], workers: [], queueDepth: 0, ingestionPending: false }), tick: async () => undefined, invite: async () => { throw Error('Manual invitation unavailable in this fixture'); } } };
+                throw Error('redis'); reports.push(v); }, addLog: async (v) => reports.push(v), addRecording: async (v) => reports.push(v) }, google: { authorizationUrl: (_f: string, _r: string, s: string) => `https://accounts.google.com/?state=${s}`, completeOAuth: async () => identity, listCalendars: async () => [{ id: 'c', summary: 'Work', timeZone: 'UTC' }], revokeAccount: async () => undefined }, runtime: { view: () => ({ ready: true, groups: [], workers: [], queueDepth: 0, ingestionPending: false }), tick: async () => undefined, joinNow: async () => false, invite: async () => { throw Error('Manual invitation unavailable in this fixture'); } } };
     return { deps, state, reports, crypto, setIdentity: (v: OAuthIdentity) => { identity = v; }, setFail: () => { fail = true; } };
 }
 async function server(f: ReturnType<typeof fixture>, run: (url: string) => Promise<void>) {
@@ -118,10 +118,10 @@ test('Schedule offers the opposite bot action and switches in place', { timeout:
   const f = fixture();
   const now = Date.now();
   const upcoming = meetingGroup({ start: now + 3600000, end: now + 5400000 });
-  upcoming.members[0].link = { provider: 'google', roomId: 'abc-defg-hij', url: 'https://meet.google.com/abc-defg-hij' };
+  upcoming.members[0].link = { provider: 'google', roomId: 'meet:klm-nopq-rst', url: 'https://meet.google.com/klm-nopq-rst' };
   const other = (id: string, title: string, start: number, end: number) => meetingGroup({
     id, memberKeys: [id], start, end,
-    members: [{ ...upcoming.members[0], key: id, event: { id, summary: title } }],
+    members: [{ ...upcoming.members[0], link: undefined, key: id, event: { id, summary: title } }],
   });
   const waiting = other('waiting', 'Unscheduled meeting', now + 7200000, now + 9000000);
   const active = other('active', 'In progress', now - 60000, now + 600000);
@@ -148,7 +148,7 @@ test('Schedule offers the opposite bot action and switches in place', { timeout:
         const actions = (title: string) => page.getByRole('group', { name: 'Actions for ' + title, exact: true });
         const controls = actions('Meeting');
         const labels = (title: string) => actions(title).getByRole('button').allTextContents();
-        assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
+        assert.deepEqual(await labels('Meeting'), ['Join Now', 'Skip', 'Reset']);
         assert.deepEqual(await labels('Unscheduled meeting'), ['Schedule Bot', 'Reset']);
         assert.equal(await actions('In progress').count(), 0);
         assert.equal(await actions('Ended meeting').count(), 0);
@@ -158,7 +158,7 @@ test('Schedule offers the opposite bot action and switches in place', { timeout:
         const body = await page.locator('body').elementHandle();
         await controls.getByRole('button', { name: 'Skip', exact: true }).click();
         await controls.getByRole('button', { name: 'Schedule Bot', exact: true }).waitFor({ timeout: 3000 });
-        assert.deepEqual(await labels('Meeting'), ['Schedule Bot', 'Reset']);
+        assert.deepEqual(await labels('Meeting'), ['Join Now', 'Schedule Bot', 'Reset']);
         await page.getByText('You asked the bot to skip this meeting.', { exact: true }).waitFor({ timeout: 3000 });
         assert.equal(await body?.evaluate(element => element === document.body), true);
         if (artifacts) {
@@ -166,17 +166,17 @@ test('Schedule offers the opposite bot action and switches in place', { timeout:
           await page.screenshot({ path: join(artifacts, size + '-will-skip.png'), fullPage: true });
         }
         await page.reload();
-        assert.deepEqual(await labels('Meeting'), ['Schedule Bot', 'Reset']);
+        assert.deepEqual(await labels('Meeting'), ['Join Now', 'Schedule Bot', 'Reset']);
         await controls.getByRole('button', { name: 'Schedule Bot', exact: true }).click();
         await controls.getByRole('button', { name: 'Skip', exact: true }).waitFor({ timeout: 3000 });
-        assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
+        assert.deepEqual(await labels('Meeting'), ['Join Now', 'Skip', 'Reset']);
         await page.reload();
-        assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
+        assert.deepEqual(await labels('Meeting'), ['Join Now', 'Skip', 'Reset']);
         const row = page.locator('.meeting-row').filter({ has: page.getByRole('heading', { name: 'Meeting', exact: true }) });
         const details = row.getByText('Meeting details', { exact: true });
         f.deps.runtime.tick = async () => { pickedUpDuringSave = true; };
         await controls.getByRole('button', { name: 'Skip', exact: true }).press('Enter');
-        await controls.waitFor({ state: 'detached', timeout: 3000 });
+        await controls.getByRole('button', { name: 'Reset', exact: true }).waitFor({ state: 'detached', timeout: 3000 });
         assert.equal(await details.evaluate(element => element === document.activeElement), true);
         assert.equal(await page.locator('#feedback').textContent(), '');
         assert.deepEqual(errors, []);
@@ -874,4 +874,95 @@ test('History and drawer confirm deletion in Chromium and allow cancellation', {
       assert.equal(removed, true);
     });
   } finally { await browser.close(); }
+});
+
+test('Join Now uses owner and same-origin guards and reports each execution state', async () => {
+  const f = fixture();
+  const group = meetingGroup({ join: false, reason: 'skip override' });
+  group.members[0].link = { provider: 'google', roomId: 'meet:abc-defg-hij', url: 'https://meet.google.com/abc-defg-hij' };
+  f.deps.runtime.view = () => ({ ready: true, queueDepth: 0, ingestionPending: false, workers: [], groups: [group] });
+  let records: DispatchRecord[] = [];
+  f.deps.ledger.listDispatches = async () => records;
+  await server(f, async url => {
+    const path = url + '/groups/g/join-now';
+    const headers = { ...host, Cookie: cookie(f), Origin: 'http://localhost:3001', 'X-Scheduler-Request': '1' };
+    assert.equal((await fetch(path, { method: 'POST', headers: { ...headers, Cookie: '' } })).status, 401);
+    assert.equal((await fetch(path, { method: 'POST', headers: { ...headers, Origin: 'https://other.test' } })).status, 403);
+    const scenarios: Array<[DispatchRecord[], string, boolean]> = [
+      [[], 'Join Now', false],
+      [[dispatchRecord({ state: 'queued' })], 'Queued', true],
+      [[dispatchRecord({ state: 'picked_up' })], 'Bot active', true],
+      [[dispatchRecord({ state: 'unknown' })], 'Status unknown', true],
+      [[dispatchRecord({ state: 'picked_up', attempts: [{ botId: 'b', provider: 'google', status: ['joined'], receivedAt: 1 }] })], 'Bot in call', true],
+      [[dispatchRecord({ state: 'picked_up', attempts: [{ botId: 'b', provider: 'google', status: ['joined', 'finished'], receivedAt: 1 }] })], 'Finishing…', true],
+      [[dispatchRecord({ state: 'completed' })], 'Join Now', false],
+      [[dispatchRecord({ state: 'failed' })], 'Join Now', false],
+      [[dispatchRecord({ state: 'removed' })], 'Join Now', false],
+    ];
+    for (const [current, label, disabled] of scenarios) {
+      records = current;
+      const html = await (await fetch(url + '/', { headers })).text();
+      const button = html.match(/<button[^>]* data-join-now[^>]*>[^<]*<\/button>/)?.[0];
+      assert.ok(button);
+      assert.ok(button.endsWith('>' + label + '</button>'));
+      assert.equal(button.includes(' disabled'), disabled);
+    }
+  });
+});
+
+test('Join Now updates across tabs and reloads at desktop and mobile widths', { timeout: 30000 }, async () => {
+  const { chromium } = await import('playwright');
+  const f = fixture();
+  const group = meetingGroup({ join: false, reason: 'skip override', end: Date.now() + 3600000 });
+  group.members[0].link = { provider: 'google', roomId: 'meet:abc-defg-hij', url: 'https://meet.google.com/abc-defg-hij' };
+  const view = f.deps.runtime.view;
+  f.deps.runtime.view = () => ({ ...view(), groups: [group] });
+  let execution: DispatchRecord | undefined;
+  f.deps.ledger.listDispatches = async () => execution ? [execution] : [];
+  f.deps.runtime.joinNow = async id => {
+    assert.equal(id, group.id);
+    execution = dispatchRecord({ source: 'join-now', state: 'queued' });
+    return true;
+  };
+  await server(f, async url => {
+    f.deps.config.baseUrls.push(url);
+    const browser = await chromium.launch();
+    try {
+      const context = await browser.newContext();
+      await context.addCookies([{ name: 'scheduler_session', value: cookie(f).split('=')[1], url }]);
+      const desktop = await context.newPage();
+      const mobile = await context.newPage();
+      await desktop.setViewportSize({ width: 1280, height: 900 });
+      await mobile.setViewportSize({ width: 390, height: 844 });
+      const pages = [['desktop', desktop], ['mobile', mobile]] as const;
+      const screenshots = process.env.SCHEDULE_SCREENSHOT_DIR;
+      for (const [size, page] of pages) {
+        await page.goto(url);
+        const actions = page.getByRole('group', { name: 'Actions for Meeting' });
+        assert.deepEqual(await actions.getByRole('button').allTextContents(), ['Join Now', 'Schedule Bot', 'Reset']);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        if (screenshots) await page.screenshot({ path: join(screenshots, size + '-join-now.png'), fullPage: true });
+      }
+      const mobileBody = await mobile.locator('body').elementHandle();
+      await desktop.getByRole('button', { name: 'Join Now', exact: true }).click();
+      for (const [size, page] of pages) {
+        const queued = page.getByRole('button', { name: 'Queued', exact: true });
+        await queued.waitFor({ timeout: 5000 });
+        assert.equal(await queued.isDisabled(), true);
+        if (screenshots) await page.screenshot({ path: join(screenshots, size + '-join-queued.png'), fullPage: true });
+      }
+      assert.equal(await mobileBody?.evaluate(element => element === document.body), true);
+      assert.ok(execution);
+      execution.state = 'picked_up';
+      await mobile.getByRole('button', { name: 'Bot active' }).waitFor({ timeout: 5000 });
+      execution.attempts = [{ botId: execution.botId, provider: 'google', status: ['joined'], receivedAt: 1 }];
+      await desktop.getByRole('button', { name: 'Bot in call' }).waitFor({ timeout: 5000 });
+      await desktop.reload();
+      assert.equal(await desktop.getByRole('button', { name: 'Bot in call' }).isDisabled(), true);
+      execution.state = 'completed';
+      await mobile.getByRole('button', { name: 'Join Now', exact: true }).waitFor({ timeout: 5000 });
+      assert.equal(await mobile.getByRole('button', { name: 'Join Now', exact: true }).isEnabled(), true);
+      assert.equal(await mobileBody?.evaluate(element => element === document.body), true);
+    } finally { await browser.close(); }
+  });
 });

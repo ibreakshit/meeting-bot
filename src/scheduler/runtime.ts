@@ -1,7 +1,7 @@
 import { calendarContext } from './calendarContext';
 import { randomUUID } from 'node:crypto';
 import { purgeCalendarOccurrences } from './meetingDeletion';
-import { buildGroups, calendarKey as occurrenceSource, instanceKey } from './group';
+import { buildGroups, calendarKey as occurrenceSource, instanceKey, joinNowMember } from './group';
 import { plan } from './planner';
 import { GooglePollError } from './google';
 import { calendarKey } from './types';
@@ -202,8 +202,20 @@ export class SchedulerRuntime {
     this.lastError = undefined;
   }
 
-  private dispatch(group: MeetingGroup): DispatchRecord {
-    const member = group.primary;
+  async joinNow(groupId: string): Promise<boolean> {
+    if (!this.ready || this.stopped || this.store.isDirty || this.lastError) throw new Error('Join Now is temporarily unavailable');
+    const group = this.view().groups.find(item => item.id === groupId);
+    const member = group && joinNowMember(group);
+    if (!group || !member?.link) return false;
+    const record = this.dispatch(group, member);
+    const queued = await this.ledger.enqueue({
+      ...record, source: 'join-now', scheduledStart: record.pushedAt, scheduledEnd: record.pushedAt + 3 * 3600000,
+    });
+    if (!queued) throw new Error('Join Now could not be queued');
+    return true;
+  }
+
+  private dispatch(group: MeetingGroup, member = group.primary): DispatchRecord {
     if (!member?.link) throw new Error('Cannot dispatch a meeting without a supported link');
     const botId = randomUUID();
     const appearance = getBotSettings(this.store.read(), this.config.botName);

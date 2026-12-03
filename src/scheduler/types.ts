@@ -172,7 +172,7 @@ export interface DispatchRecord {
   botId: string;
   meetingTitle?: string;
   calendarContext?: CalendarContext;
-  source?: 'manual';
+  source?: 'manual' | 'join-now';
   roomId?: string;
   payload: JobPayload;
   serializedPayload: string;

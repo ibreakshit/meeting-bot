@@ -1,6 +1,7 @@
 import type { BotSettings, DispatchRecord, MeetingGroup, PlannerAction } from './types';
 
 export function blocksDispatch(dispatch: DispatchRecord, scheduledStart?: number): boolean {
+  if (dispatch.source === 'join-now') return false;
   const removedBeforePickup = dispatch.state === 'removed' && dispatch.removedBeforePickup === true;
   const failedAtAnotherStart = dispatch.outcome?.status === 'failed' && scheduledStart !== undefined &&
     Number.isFinite(dispatch.scheduledStart) && dispatch.scheduledStart !== scheduledStart;
@@ -36,7 +37,14 @@ function removalReason(group: MeetingGroup | undefined, now: number, leadSeconds
 export function plan(groups: MeetingGroup[], dispatches: DispatchRecord[], pendingPayloads: Set<string>, now: number, leadSeconds: number, appearance?: BotSettings): PlannerAction[] {
   const actions: PlannerAction[] = [];
   const retained = dispatches.filter(dispatch => blocksDispatch(dispatch));
-  for (const dispatch of retained) {
+  for (const dispatch of dispatches) {
+    if (dispatch.source === 'join-now') {
+      if (dispatch.state === 'queued' && pendingPayloads.has(dispatch.serializedPayload) && now >= dispatch.scheduledEnd) {
+        actions.push({ type: 'remove', dispatch, reason: 'Join Now expired before pickup' });
+      }
+      continue;
+    }
+    if (!blocksDispatch(dispatch)) continue;
     const matches = groups.filter(group => sharesIdentity(group, dispatch));
     const pending = dispatch.state === 'queued' && pendingPayloads.has(dispatch.serializedPayload);
     if (dispatch.source === 'manual') {
