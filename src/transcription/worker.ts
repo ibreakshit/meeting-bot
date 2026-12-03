@@ -1,4 +1,5 @@
 import { buildCorrectionContext } from './context';
+import { buildMeetingHint } from './meetingHint';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,7 +54,14 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
     if (manifest.original) original = await storage.restoreArtifacts(manifest.original, join(directory, 'original'), signal);
     else {
       await publish({ originalState: 'running' });
-      original = await (deps.whisperx || runWhisperX)({ audioPath, outputDirectory: join(directory, 'original'), signal }, config);
+      const timeline = await storage.readParticipantTimeline(claim.source, signal);
+      const calendar = claim.source.calendarContext;
+      const meetingContextPath = calendar || timeline ? join(directory, 'meeting-input.json') : undefined;
+      if (meetingContextPath) {
+        const hint = await buildMeetingHint(calendar, timeline?.names || [], config.gemmaUrl, signal);
+        await writeFile(meetingContextPath, JSON.stringify({ hint, timeline }), { mode: 0o600 });
+      }
+      original = await (deps.whisperx || runWhisperX)({ audioPath, outputDirectory: join(directory, 'original'), signal, meetingContextPath }, config);
       const pointer = await storage.uploadArtifacts(claim.jobId, randomUUID(), original, 'original', undefined, undefined, signal);
       await publish({ original: pointer, fingerprint, originalState: 'ready', warnings: original.warnings });
     }
@@ -100,7 +108,7 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
     await writeFile(auditPath, JSON.stringify({ context, splitAttempts, requests: completedChunks.map(chunk => ({ messages: chunk.messages, tokenCount: chunk.tokenCount, owned: chunk.owned })), proposals, durationMs: (deps.now || Date.now)() - correctionStartedAt, applied: corrected.applied, rejected: corrected.rejected, unresolved: corrected.unresolved,
       settings: { model: 'gemma-4-e4b-it-q6', temperature: 0, reasoning: true, reasoningBudget: 512, completionTokens: 2048, inputTokens: config.correctionInputTokens, requestTimeoutMs: config.correctionRequestTimeoutMs, promptVersion: 2 } }), { mode: 0o600 });
     let artifacts = original;
-    if (corrected.applied.length) artifacts = await (deps.realign || realignTranscript)({ audioPath, correctedSegmentsPath: segmentsPath, diarizationPath: original.diarization, outputDirectory: join(directory, 'corrected'), signal }, config);
+    if (corrected.applied.length) artifacts = await (deps.realign || realignTranscript)({ audioPath, correctedSegmentsPath: segmentsPath, diarizationPath: original.diarization, outputDirectory: join(directory, 'corrected'), signal, meetingContextPath: original.meetingContext }, config);
     else artifacts = { ...original, display: segmentsPath };
     const revision = await storage.uploadArtifacts(claim.jobId, randomUUID(), artifacts, 'corrected', source.sourceHash, auditPath, signal);
     await publish({ latestCorrection: revision, correctionState: 'ready', warnings: [...new Set([...original.warnings, ...artifacts.warnings])] });

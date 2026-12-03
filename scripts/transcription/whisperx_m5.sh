@@ -6,20 +6,26 @@ umask 077
 runner=${1:?WhisperX runner required}
 stage=${2:?WhisperX stage required}
 [[ ${runner##*/} == whisperx_runner.py ]]
+runner=$(realpath -e -- "$runner")
 shift 2
 
 segments=
 diarization=
+context=
 case "$stage" in
   transcribe) ;;
   realign)
-    [[ $# == 8 && $1 == --segments && $3 == --diarization ]]
+    [[ $# -ge 8 && $1 == --segments && $3 == --diarization ]]
     segments=$(realpath -e -- "$2")
     diarization=$(realpath -e -- "$4")
     shift 4
     ;;
   *) exit 2 ;;
 esac
+if [[ ${1:-} == --meeting-context ]]; then
+  context=$(realpath -e -- "$2")
+  shift 2
+fi
 [[ $# == 4 && $1 == --audio && $3 == --output-dir ]]
 audio=$(realpath -e -- "$2")
 output=$4
@@ -27,7 +33,14 @@ output=$4
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 ln -s -- "$audio" "$scratch/recording"
-inputs=(recording)
+ln -s -- "$runner" "$scratch/whisperx_runner.py"
+inputs=(recording whisperx_runner.py)
+outputs=(transcript.json display.json transcript.txt transcript.srt transcript.vtt diarization.json result.json)
+if [[ -n $context ]]; then
+  ln -s -- "$context" "$scratch/meeting-input.json"
+  inputs+=(meeting-input.json)
+  if [[ $stage == transcribe ]]; then outputs+=(meeting-context.json); fi
+fi
 if [[ $stage == realign ]]; then
   ln -s -- "$segments" "$scratch/segments.json"
   ln -s -- "$diarization" "$scratch/diarization.json"
@@ -54,8 +67,11 @@ export WHISPER_CPP_URL=http://127.0.0.1:8090
 if [ "$1" = realign ]; then
   set -- realign --segments segments.json --diarization diarization.json
 fi
-timeout --kill-after=3s 3600s "$venv/bin/python" "$runtime/whisperx_runner.py" "$@" --audio recording --output-dir output >&2
-tar -cf - -C output transcript.json display.json transcript.txt transcript.srt transcript.vtt diarization.json result.json
+if [ -f meeting-input.json ]; then set -- "$@" --meeting-context meeting-input.json; fi
+timeout --kill-after=3s 3600s "$venv/bin/python" whisperx_runner.py "$@" --audio recording --output-dir output >&2
+set -- transcript.json display.json transcript.txt transcript.srt transcript.vtt diarization.json result.json
+if [ -f output/meeting-context.json ]; then set -- "$@" meeting-context.json; fi
+tar -cf - -C output "$@"
 '
 
 tar -chf - -C "$scratch" "${inputs[@]}" |
@@ -65,4 +81,4 @@ tar -chf - -C "$scratch" "${inputs[@]}" |
 
 mkdir -p -- "$output"
 tar -xf "$scratch/result.tar" -C "$output" --no-same-owner --no-same-permissions \
-  transcript.json display.json transcript.txt transcript.srt transcript.vtt diarization.json result.json
+  "${outputs[@]}"

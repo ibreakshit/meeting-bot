@@ -19,6 +19,7 @@ import { getTimeString } from '../lib/datetime';
 import { notifyRecordingCompleted, RecordingCompletedPayload } from '../services/notificationService';
 import { writeWebmDurationMetadata } from '../lib/webmDuration';
 import { compressRecording } from '../lib/compressRecording';
+import type { ParticipantTimeline } from '../lib/meetingContext';
 
 console.log(' ----- PWD OR CWD ----- ', process.cwd());
 
@@ -52,6 +53,7 @@ export interface IUploader {
   uploadRecordingToRemoteStorage(options?: { forceUpload?: boolean }): Promise<boolean>;
   saveDataToTempFile(data: Buffer): Promise<boolean>;
   setRecordingDuration(durationSeconds: number): void;
+  setParticipantTimeline?(timeline: ParticipantTimeline): void;
 }
 
 // Save to disk and upload in one session
@@ -83,6 +85,7 @@ class DiskUploader implements IUploader {
   private lastRecordingId?: string;
   private lastStorageDetails?: Record<string, any>;
   private recordingDuration?: number;
+  private participantTimeline?: ParticipantTimeline;
   private firstChunkReceivedAt?: number;
   private compressedFilePath?: string;
 
@@ -686,6 +689,13 @@ class DiskUploader implements IUploader {
         if (!uploadSuccess) {
           throw new Error(`Failed to upload recording to ${provider.name}`);
         }
+        if (this.participantTimeline && provider.uploadParticipantTimeline) {
+          try {
+            await provider.uploadParticipantTimeline(key, this._botId, this.participantTimeline);
+          } catch {
+            this._logger.warn('Participant timeline upload unavailable', { botId: this._botId });
+          }
+        }
         const durationMs = Date.now() - startedAt;
         this._logger.info(`Object storage upload success via ${provider.name}. Duration: ${durationMs} ms, Size: unknown (streamed). Key: ${key}`);
 
@@ -852,6 +862,10 @@ class DiskUploader implements IUploader {
       this._logger.info('Unable to upload recording to server...', { error: err, userId: this._userId, teamId: this._teamId });
       return false;
     }
+  }
+
+  public setParticipantTimeline(timeline: ParticipantTimeline): void {
+    this.participantTimeline = timeline;
   }
 }
 

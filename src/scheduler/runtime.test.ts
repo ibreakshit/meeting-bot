@@ -275,3 +275,20 @@ test('saved appearance updates pending jobs but never replaces a picked-up execu
   assert.equal(f.records[1].state, 'picked_up');
   await f.runtime.stop();
 });
+
+test('scheduled dispatch saves private invite context outside the worker payload', async () => {
+  const f = await fixture(async () => [{ ...meeting,
+    summary: 'PolarPulse', description: '<p>Hello &amp; welcome</p><script>hidden</script>',
+    organizer: { email: 'owner@example.test', displayName: 'Jiho' }
+  }]);
+  await f.runtime.start({ timers: false });
+  await f.runtime.pollCalendars();
+  await f.runtime.tick();
+  const record = f.records[0];
+  assert.deepEqual(JSON.parse(JSON.stringify(record.calendarContext)), {
+    title: 'PolarPulse', description: 'Hello & welcome', organizer: { email: 'owner@example.test', displayName: 'Jiho' },
+    attendees: [{ email: 'owner@example.test' }, { email: 'guest@example.test' }]
+  });
+  assert.doesNotMatch(record.serializedPayload, /PolarPulse|welcome|owner@example/);
+  await f.runtime.stop();
+});
