@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { createLogger } from 'winston';
 import config from '../config';
@@ -14,7 +16,7 @@ function fixture({ launcher, name, join, lobby, leave, close }: Record<string, s
   <div id="prejoin" hidden>
     <input id="name" aria-label="${name}">
     <input id="camera" type="checkbox" role="switch" data-tid="toggle-video" checked aria-label="Turn camera off">
-    <input id="mic" type="checkbox" role="switch" data-tid="toggle-mute" aria-label="Mute microphone">
+    <input id="mic" type="checkbox" role="switch" data-tid="toggle-mute" checked aria-label="Mute microphone">
     <button id="join" onclick="joinCall()">${join}</button>
   </div>
   <script>
@@ -42,7 +44,30 @@ const labels = {
   Korean: { launcher: '이 브라우저에서 계속', name: '이름', join: '지금 참가', lobby: '로비에서 대기', leave: '나가기', close: '닫기' },
 };
 
-for (const [locale, names] of Object.entries(labels)) {
+const savedPrejoin = readFileSync(join(__dirname, 'fixtures', 'teams-prejoin-toolbar.html'), 'utf8');
+
+const variants = [
+  ...Object.entries(labels).map(([locale, text]) => ({
+    locale,
+    html: fixture(text),
+    activated: ['launcher', 'camera', 'mic', 'join', 'close'],
+    arrowFrom: undefined,
+  })),
+  {
+    locale: 'Teams personal video toolbar',
+    html: savedPrejoin,
+    activated: ['camera', 'mic', 'prejoin-join-button'],
+    arrowFrom: 'Open video options',
+  },
+  {
+    locale: 'Teams personal with mic already off',
+    html: savedPrejoin.replace('title="Mute mic (Ctrl+Shift+M)" checked', 'title="Unmute mic (Ctrl+Shift+M)"'),
+    activated: ['camera', 'prejoin-join-button'],
+    arrowFrom: 'Open video options',
+  },
+];
+
+for (const { locale, html, activated, arrowFrom } of variants) {
   test(`Teams guests open prejoin, set devices and join by keyboard (${locale})`, { timeout: 60_000 }, async t => {
     const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
     t.after(() => browser.close());
@@ -50,7 +75,7 @@ for (const [locale, names] of Object.entries(labels)) {
     const createBrowserContext = chromiumLib.default;
     Object.assign(chromiumLib, { default: async () => {
       const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
-      await page.route('https://teams.microsoft.com/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: fixture(names) }));
+      await page.route('https://teams.microsoft.com/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: html }));
       return page;
     } });
     t.after(() => Object.assign(chromiumLib, { default: createBrowserContext }));
@@ -81,8 +106,9 @@ for (const [locale, names] of Object.entries(labels)) {
     });
 
     assert.deepEqual(states, ['joined', 'finished']);
-    assert.deepEqual([dataset.guestName, dataset.camera, dataset.mic], ['Meeting assistant', 'false', 'true']);
-    assert.deepEqual(clicks.map(click => click.id), ['launcher', 'camera', 'mic', 'join', 'close']);
+    assert.deepEqual([dataset.guestName, dataset.camera, dataset.mic], ['Meeting assistant', 'false', 'false']);
+    assert.deepEqual(clicks.map(click => click.id), activated);
+    assert.equal(dataset.arrowFrom, arrowFrom);
     for (const click of clicks) {
       assert.equal(click.trusted, true, `${click.id} must receive a trusted click`);
       assert.equal(click.detail, 0, `${click.id} must receive keyboard activation`);

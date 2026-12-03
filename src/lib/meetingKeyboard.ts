@@ -14,24 +14,33 @@ export async function describeKeyboardFocus(page: Page) {
   }
 }
 
-export async function focusControl(target: Locator, checkScreen: () => Promise<void> = async () => undefined): Promise<void> {
+export async function focusControl(target: Locator, checkScreen: () => Promise<void> = async () => undefined,
+  toolbar?: Locator): Promise<void> {
   const page = target.page();
-  for (let tabs = 0; tabs <= 30; tabs++) {
+  let arrows = 0;
+  for (let steps = 0; steps <= 30; steps++) {
     // Playwright resolves the role and accessible name, then compare with the actual focus.
     await checkScreen();
     if (await target.evaluateAll(elements => elements.some(element => element === document.activeElement)) && await target.isEnabled()) return;
-    if (tabs === 30 || !(await target.isVisible())) break;
-    await page.keyboard.press('Tab');
+    if (steps === 30 || !(await target.isVisible())) break;
+    if (toolbar && await toolbar.locator(':focus').count()) {
+      // Tab enters a toolbar with one tab stop. Its own ArrowRight handler moves focus within it.
+      if (arrows++ === 5) break;
+      await page.keyboard.press('ArrowRight');
+    } else {
+      await page.keyboard.press('Tab');
+    }
   }
   const focused = await describeKeyboardFocus(page).catch(() => null);
-  throw new Error(`Could not reach an enabled control by Tab. Focus: ${JSON.stringify(focused)}`);
+  throw new Error(`Could not reach an enabled control by keyboard. Focus: ${JSON.stringify(focused)}`);
 }
 
-export async function pressControl(target: Locator, checkScreen: () => Promise<void> = async () => undefined, key?: 'Enter' | 'Space'): Promise<void> {
+export async function pressControl(target: Locator, checkScreen: () => Promise<void> = async () => undefined,
+  key?: 'Enter' | 'Space', toolbar?: Locator): Promise<void> {
   key ??= await target.evaluate(element =>
     element.matches('input[type=checkbox], input[type=radio], [role=switch], [role=checkbox]'), undefined,
   { timeout: 500 }) ? 'Space' : 'Enter';
-  await focusControl(target, checkScreen);
+  await focusControl(target, checkScreen, toolbar);
   await target.page().keyboard.press(key);
 }
 

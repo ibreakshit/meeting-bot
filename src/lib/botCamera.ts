@@ -176,9 +176,9 @@ export async function configureBotCameraControls(root: Page | Frame, provider: '
       logger.warn('Bot camera control is unavailable; continuing recording');
     }
     const mute = root.getByRole('button', { name: labels.mute }).first();
-    const teamsMute = root.locator('input[data-tid="toggle-mute"]').first();
-    if (provider === 'microsoft' && await teamsMute.count()) {
-      if (await teamsMute.isEnabled() && !(await teamsMute.isChecked())) await activate(teamsMute);
+    const teamsMic = root.locator('input[data-tid="toggle-mute"]').first();
+    if (provider === 'microsoft' && await teamsMic.count()) {
+      if (await teamsMic.isEnabled() && await teamsMic.isChecked()) await activate(teamsMic);
     } else if (await mute.isVisible() && await mute.isEnabled()) await activate(mute);
   } catch {
     logger.warn('Bot camera or microphone controls are unavailable; continuing recording');

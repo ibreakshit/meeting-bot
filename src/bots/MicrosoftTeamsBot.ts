@@ -1,6 +1,6 @@
 import { configureBotCameraControls, installBotCamera } from '../lib/botCamera';
 import { logKeyboardFailure, namedButton, observePointerInput, pressControl, typeControl, visibleControl } from '../lib/meetingKeyboard';
-import { Page } from 'playwright';
+import { Locator, Page } from 'playwright';
 import { JoinParams } from './AbstractMeetBot';
 import { BotStatus } from '../types';
 import config from '../config';
@@ -89,6 +89,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
   }
 
   private async joinMeeting({ url, name, bearerToken, thumbnailId, teamId, userId, eventId, botId, pushState, uploader }: JoinParams & { pushState(state: BotStatus): void }): Promise<void> {
+    const pressDevice = (target: Locator) => this.pressDeviceControl(target);
     const nameField = (page: Page) => visibleControl(page,
       page.getByRole('textbox', { name: /^(Your name|Enter your name|이름|이름 입력|이름을 입력하세요)[.!]?$/i })
         .or(page.locator('input[data-tid="prejoin-display-name-input"]')));
@@ -161,7 +162,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
           throw new Error('Teams moved focus away from the guest name field');
         }
 
-        if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger, pressControl);
+        if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger, pressDevice);
         else await this.disablePrejoinDevices();
 
         await retryActionWithWait('Activating the Teams join button', async () => {
@@ -204,7 +205,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
       this._logger.info('Teams admission input', { pointerEvents: pointerEvents() });
     }
 
-    if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger, pressControl);
+    if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger, pressDevice);
     pushState('joined');
     const deadline = Date.now() + 3000;
     const close = visibleControl(this.page, namedButton(this.page, /^(Close|닫기)$/i)
@@ -239,13 +240,35 @@ export class MicrosoftTeamsBot extends MeetBotBase {
 
   private async disablePrejoinDevices(): Promise<void> {
     const controls = [
-      { input: 'input[data-tid="toggle-video"]:checked', label: /^(Turn camera off|Camera off|카메라 끄기)(?:\s|$)/i },
-      { input: 'input[data-tid="toggle-mute"]:not(:checked)', label: /^(Mute (?:microphone|mic)|마이크 음소거)(?:\s|$)/i },
+      { input: 'input[data-tid="toggle-video"]', label: /^(Turn camera off|Camera off|카메라 끄기)(?:\s|$)/i },
+      { input: 'input[data-tid="toggle-mute"]', label: /^(Mute (?:microphone|mic)|마이크 음소거)(?:\s|$)/i },
     ];
     for (const { input, label } of controls) {
-      const target = visibleControl(this.page, this.page.locator(input).or(namedButton(this.page, label))
+      const deviceSwitch = visibleControl(this.page, this.page.locator(input));
+      if (await deviceSwitch.isVisible()) {
+        // A checked Teams device switch means the camera or microphone is on.
+        if (await deviceSwitch.isEnabled() && await deviceSwitch.isChecked()) {
+          await this.pressDeviceControl(deviceSwitch);
+        }
+        continue;
+      }
+      const target = visibleControl(this.page, namedButton(this.page, label)
         .or(this.page.getByRole('switch', { name: label })).or(this.page.getByRole('checkbox', { name: label })));
-      if (await target.isVisible() && await target.isEnabled()) await pressControl(target);
+      if (await target.isVisible() && await target.isEnabled()) await this.pressDeviceControl(target);
+    }
+  }
+
+  private async pressDeviceControl(target: Locator): Promise<void> {
+    const cameraInput = this.page.locator('input[data-tid="toggle-video"]');
+    const cameraSwitch = target.and(cameraInput).and(this.page.getByRole('switch', {
+      name: /^(Turn camera (?:on|off)|Camera (?:on|off)|카메라 (?:켜기|끄기))(?:\s|$)/i,
+    }));
+    const videoToolbar = this.page.getByRole('toolbar').and(this.page.locator('[data-tabster*="mover"]'))
+      .filter({ has: cameraInput }).first();
+    if (await cameraSwitch.isVisible() && await videoToolbar.isVisible()) {
+      await pressControl(cameraSwitch, undefined, 'Space', videoToolbar);
+    } else {
+      await pressControl(target);
     }
   }
 
