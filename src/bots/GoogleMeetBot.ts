@@ -772,6 +772,7 @@ export class GoogleMeetBot extends MeetBotBase {
           // Start recording with 2-second intervals
           const chunkDuration = 2000;
           mediaRecorder.start(chunkDuration);
+          capture.primeVideo?.();
           const recordingStartedAt = Date.now();
           const participantClockStart = performance.timeOrigin + performance.now();
           const initialAloneGraceMs = activateInactivityDetectionAfterMinutes * 60 * 1000;
