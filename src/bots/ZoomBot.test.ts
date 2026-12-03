@@ -209,3 +209,18 @@ ${JSON.stringify(state)}`);
   assert.deepEqual(clicks, [{ id: 'join', trusted: true, detail: 0, moves: 0 }]);
   await bot.page.close();
 });
+
+test('Zoom mutes by keyboard when the saved audio button offers microphone recovery', { timeout: 30_000 }, async t => {
+  const html = readFileSync(joinPath(__dirname, 'fixtures', 'zoom-audio-controls.html'), 'utf8').replace('<body>', `<body>${clickLog}`);
+  const { bot, result, join } = await zoomFixture(t, html);
+  await join();
+  const client = bot.page.frameLocator('#webclient');
+  assert.deepEqual(result.states, ['joined', 'finished']);
+  assert.equal(await client.locator('body').getAttribute('data-muted'), 'yes');
+  assert.equal(await client.locator('body').getAttribute('data-requested-microphone'), null);
+  assert.equal(await client.locator('#people').isVisible(), false);
+  assert.deepEqual(result.clicks.slice(-4).map(({ id, trusted, detail, moves }) => [id, trusted, detail, moves]), [
+    ['join', true, 0, 0], ['participants', true, 0, 0], ['mute', true, 0, 0], ['participants', true, 0, 0],
+  ]);
+  await bot.page.close();
+});

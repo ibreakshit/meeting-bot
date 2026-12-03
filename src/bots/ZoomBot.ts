@@ -100,6 +100,7 @@ export class ZoomBot extends BotBase {
       client = await this.openWebClient(url);
       await this.submitPrejoin(client, name || 'ScreenApp Notetaker', params.passcode, !!params.thumbnailId);
       await this.waitForAdmission(client);
+      await this.muteMicrophone(client);
       if (params.thumbnailId) await configureBotCameraControls(client, 'zoom', this._logger, pressControl);
     } catch (error) {
       await logKeyboardFailure(this.page, client, 'zoom-keyboard-join', error, this._logger, params.userId, params.botId);
@@ -304,6 +305,47 @@ export class ZoomBot extends BotBase {
     const bodyText = await client.locator('body').innerText({ timeout: 1000 }).catch(() => '');
     if (!lobbySeen && !bodyText.includes(ZOOM_REQUEST_DENIED)) throw new Error('Zoom did not display an admission screen');
     throw new WaitingAtLobbyRetryError('Zoom bot could not enter the meeting...', bodyText, false, 0);
+  }
+
+  private async muteMicrophone(client: Page | Frame): Promise<void> {
+    const muteName = /^(?:Mute(?: my (?:microphone|audio))?|(?:내 )?마이크 음소거(?:하기)?)$/i;
+    const unmuteName = /^(?:Unmute(?: my (?:microphone|audio))?|(?:내 )?마이크 음소거 해제(?:하기)?)$/i;
+    const footer = client.locator('#wc-footer');
+    const mute = footer.getByRole('button', { name: muteName });
+    const audio = footer.getByRole('button', { name: /^(Audio|오디오)$/i });
+    const noDeviceUnmuted = audio.filter({ has: client.locator('svg.SvgAudioMuteDisallowed, svg.SvgAudioMuteDisallowedHovered') });
+    const noDeviceMuted = audio.filter({ has: client.locator('svg.SvgAudioUnmuteDisallowed, svg.SvgAudioUnmuteDisallowedHovered') });
+    const muted = visibleControl(client, footer.getByRole('button', { name: unmuteName }).or(noDeviceMuted));
+    const microphone = visibleControl(client, mute.or(noDeviceUnmuted).or(muted));
+    const connecting = footer.getByRole('button', { name: /^(Audio|Join Audio|오디오|오디오 연결)$/i }).first();
+
+    // Leave can appear before Zoom adds the microphone controls to the meeting footer.
+    if (!(await microphone.isVisible())) {
+      if (!(await client.locator('footer#wc-footer').isVisible()) && !(await connecting.isVisible())) return;
+      await microphone.waitFor({ timeout: 5000 });
+    }
+    if (await muted.isVisible()) return;
+    if (await mute.isVisible()) {
+      await pressControl(mute);
+    } else if (await noDeviceUnmuted.isVisible()) {
+      // With no capture device, the audio button retries the microphone. The guest's
+      // Mute button in Participants changes the meeting mute state directly.
+      const openParticipants = footer.getByRole('button', { name: /^(?:Open the participants list pane|참가자 목록 열기)/i });
+      const closeParticipants = footer.getByRole('button', { name: /^(?:Close the participants list pane|참가자 목록 닫기)/i });
+      const opened = await openParticipants.isVisible();
+      if (opened) await pressControl(openParticipants);
+
+      const muteInPanel = client.locator('.participants-section-container__participants-footer-bottom')
+        .getByRole('button', { name: muteName });
+      await muteInPanel.waitFor({ timeout: 5000 });
+      await pressControl(muteInPanel);
+      await muted.waitFor({ timeout: 5000 });
+      if (opened) await pressControl(closeParticipants);
+    } else {
+      return;
+    }
+    await muted.waitFor({ timeout: 5000 });
+    this._logger.info('Zoom microphone muted by keyboard');
   }
 
   private async recordMeetingPage(params: JoinParams): Promise<void> {
