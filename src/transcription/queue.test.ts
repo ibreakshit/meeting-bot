@@ -111,3 +111,45 @@ test('published artifact warning arrays survive Redis JSON serialization', async
   await queue.publish(claim.jobId, claim.token, { original: { revisionId: 'r', sourceHash: 'hash', warnings: [], keys: {}, hashes: {} } as never });
   assert.deepEqual((await queue.get(claim.jobId))?.original?.warnings, []);
 });
+
+test('relabel and rollback replace only the selected original under a revision-bound lease', async () => {
+  await ledger.addRecording(payload);
+  const otherSource = { ...source, botId: 'bot2' };
+  await client.hSet(`${config.queueName}:scheduler:dispatches`, otherSource.botId, JSON.stringify({ botId: otherSource.botId, recording: { ...(await ledger.listDispatches())[0].recording, botId: otherSource.botId } }));
+  const otherId = await queue.ensureJob(otherSource);
+  const original = { revisionId: 'first', sourceHash: 'same-text', keys: {}, hashes: {} } as import('./types').ArtifactManifest;
+  for (const revisionId of ['first', 'other']) {
+    const claim = await queue.claim('fixture'); assert.ok(claim);
+    assert.ok(await queue.finish(claim.jobId, claim.token, { original: { ...original, revisionId }, originalState: 'ready', correctionState: 'skipped' }));
+  }
+  const jobId = transcriptJobId(source);
+  const other = await queue.get(otherId);
+  assert.equal(await queue.claimRelabel(jobId, 'stale'), null);
+  const token = await queue.claimRelabel(jobId, 'first'); assert.ok(token);
+  assert.equal(await queue.claimRelabel(jobId, 'first'), null);
+  const replacement = { ...original, revisionId: 'relabeled' };
+  assert.equal(await queue.finishRelabel(jobId, token, 'first', { ...replacement, sourceHash: 'different' }), false);
+  assert.ok(await queue.finishRelabel(jobId, token, 'first', replacement));
+  assert.equal((await queue.get(jobId))?.original?.revisionId, 'relabeled');
+  assert.deepEqual((await queue.get(jobId))?.revisions.map(revision => revision.revisionId), ['first']);
+  const rollback = await queue.claimRelabel(jobId, 'relabeled'); assert.ok(rollback);
+  assert.ok(await queue.finishRelabel(jobId, rollback, 'relabeled', 'first'));
+  assert.equal((await queue.get(jobId))?.original?.revisionId, 'first');
+  assert.deepEqual(await queue.get(otherId), other);
+});
+
+test('expired relabel leases do not enqueue inference and recording changes revoke publication', async () => {
+  await ledger.addRecording(payload);
+  const claim = await queue.claim('fixture'); assert.ok(claim);
+  const original = { revisionId: 'first', sourceHash: 'hash', keys: {}, hashes: {} } as import('./types').ArtifactManifest;
+  await queue.finish(claim.jobId, claim.token, { original, originalState: 'ready', correctionState: 'skipped' });
+  const expired = await queue.claimRelabel(claim.jobId, 'first'); assert.ok(expired);
+  await client.zAdd(`${config.queueName}:transcripts:leases`, { value: claim.jobId, score: 0 });
+  assert.equal(await queue.claim('inference'), null);
+  assert.equal(await queue.finishRelabel(claim.jobId, expired, 'first', { ...original, revisionId: 'new' }), false);
+  const token = await queue.claimRelabel(claim.jobId, 'first'); assert.ok(token);
+  await ledger.addRecording({ ...payload, metadata: { ...payload.metadata, storage: { provider: 's3', bucket: 'fixture', key: 'other.webm' } } });
+  assert.equal(await queue.finishRelabel(claim.jobId, token, 'first', { ...original, revisionId: 'new' }), false);
+  assert.ok(await queue.finishRelabel(claim.jobId, token, 'first'));
+  assert.equal((await queue.get(claim.jobId))?.original?.revisionId, 'first');
+});

@@ -134,6 +134,30 @@ def named_result(result, mapping, format_for_download=False):
     return named
 
 
+def relabel_transcript(native, display, intervals, context, timeline, output, write):
+    mapping = map_speakers(intervals, timeline['intervals'])
+    before = {label: item['name'] for label, item in context['speakerMapping'].items()}
+    after = {label: item['name'] for label, item in mapping.items()}
+    if before == after:
+        return {'status': 'unchanged', 'before': before, 'after': after}
+    if any(after.get(label) != name for label, name in before.items()):
+        return {'status': 'regression', 'before': before, 'after': after}
+
+    save_json(output / 'transcript.json', named_result(native, mapping))
+    save_json(output / 'display.json', named_result(display, mapping))
+    save_json(output / 'diarization.json', intervals)
+    save_json(output / 'meeting-context.json', {**context, 'speakerMapping': mapping})
+    write(named_result(native, mapping, format_for_download=True), output)
+    return {'status': 'changed', 'before': before, 'after': after, 'language': native['language']}
+
+
+def write_transcript(result, directory):
+    from whisperx.utils import get_writer
+    options = {'max_line_width': None, 'max_line_count': None, 'highlight_words': False}
+    for format_name in ('txt', 'srt', 'vtt'):
+        get_writer(format_name, str(directory))(result, 'transcript.wav', options)
+
+
 def transcribe(audio_path, output_directory, engine, context=None):
     output = Path(output_directory)
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -211,14 +235,12 @@ class WhisperXEngine:
         from whisperx.asr import load_model
         from whisperx.alignment import align, load_align_model
         from whisperx.diarize import DiarizationPipeline, assign_word_speakers
-        from whisperx.utils import get_writer
         self.load_audio = load_audio
         self.load_model = load_model
         self.align_function = align
         self.load_align_model = load_align_model
         self.diarization_pipeline = DiarizationPipeline
         self.assign_function = assign_word_speakers
-        self.get_writer = get_writer
         self.audio = None
 
     def transcribe(self, path, initial_prompt=None):
@@ -260,21 +282,31 @@ class WhisperXEngine:
         import pandas as pd
         return self.assign_function(pd.DataFrame(intervals), result)
 
-    def write(self, result, directory):
-        options = {'max_line_width': None, 'max_line_count': None, 'highlight_words': False}
-        for format_name in ('txt', 'srt', 'vtt'):
-            self.get_writer(format_name, str(directory))(result, 'transcript.wav', options)
+    write = staticmethod(write_transcript)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['transcribe', 'realign'])
-    parser.add_argument('--audio', required=True)
+    parser.add_argument('command', choices=['transcribe', 'realign', 'relabel'])
+    parser.add_argument('--audio')
+    parser.add_argument('--relabel-input')
     parser.add_argument('--output-dir', required=True)
     parser.add_argument('--segments')
     parser.add_argument('--diarization')
     parser.add_argument('--meeting-context')
     args = parser.parse_args()
+    if args.command == 'relabel':
+        if not args.relabel_input or args.audio:
+            parser.error('relabel requires --relabel-input without audio')
+        stored = json.loads(Path(args.relabel_input).read_text())
+        output = Path(args.output_dir)
+        output.mkdir(parents=True, exist_ok=True, mode=0o700)
+        result = relabel_transcript(stored['native'], stored['display'], stored['diarization'],
+                                    stored['context'], stored['timeline'], output, write_transcript)
+        save_json(output / 'result.json', result)
+        return
+    if not args.audio:
+        parser.error('transcribe and realign require --audio')
     if args.command == 'transcribe':
         context = json.loads(Path(args.meeting_context).read_text()) if args.meeting_context else None
         transcribe(args.audio, args.output_dir, WhisperXEngine(), context)

@@ -46,9 +46,10 @@ return ARGV[2]
 `;
 const CLAIM = COMMON + `
 for _, id in ipairs(redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', now)) do
+  local token = redis.call('HGET', KEYS[4], id) or ''
   redis.call('ZREM', KEYS[3], id)
   redis.call('HDEL', KEYS[4], id)
-  redis.call('RPUSH', KEYS[2], id)
+  if string.sub(token, 1, 8) ~= 'relabel:' then redis.call('RPUSH', KEYS[2], id) end
 end
 if redis.call('ZCARD', KEYS[3]) > 0 then return false end
 local count = redis.call('LLEN', KEYS[2])
@@ -98,6 +99,50 @@ if ARGV[4] == 'finish' then
 end
 return true
 `;
+const RELABEL = COMMON + `
+local id, token, expected, action = ARGV[2], ARGV[3], ARGV[4], ARGV[5]
+if string.sub(token, 1, 8) ~= 'relabel:' then return false end
+local function release()
+  redis.call('ZREM', KEYS[3], id)
+  redis.call('HDEL', KEYS[4], id)
+  return true
+end
+if action == 'release' then
+  if redis.call('HGET', KEYS[4], id) ~= token then return false end
+  return release()
+end
+local raw = redis.call('HGET', KEYS[1], id)
+if not raw then return false end
+local job = cjson.decode(raw)
+if not job.original or job.original.revisionId ~= expected or job.originalState ~= 'ready'
+  or job.latestCorrection or (job.correctionState ~= 'skipped' and job.correctionState ~= 'failed')
+  or not eligible(job.source) then return false end
+if action == 'claim' then
+  if redis.call('ZCARD', KEYS[3]) > 0 or redis.call('LLEN', KEYS[2]) > 0 then return false end
+  redis.call('HSET', KEYS[4], id, token)
+  redis.call('ZADD', KEYS[3], now + 120000, id)
+  return true
+end
+if not owned(id, token) then return false end
+local revision = nil
+local history = {}
+local archivedOriginal = false
+for _, entry in ipairs(job.revisions or {}) do
+  if action == 'rollback' and entry.revisionId == ARGV[6] then
+    revision = entry
+  else
+    table.insert(history, entry)
+    archivedOriginal = archivedOriginal or entry.revisionId == expected
+  end
+end
+if action == 'publish' then revision = cjson.decode(ARGV[6]) end
+if not revision or revision.revisionId == expected or revision.sourceHash ~= job.original.sourceHash then return false end
+if not archivedOriginal then table.insert(history, job.original) end
+job.original = revision
+job.revisions = history
+redis.call('HSET', KEYS[1], id, cjson.encode(job))
+return release()
+`;
 export type ManifestUpdate = Partial<Pick<TranscriptManifest, 'fingerprint' | 'originalState' | 'correctionState' | 'original' | 'latestCorrection' | 'warnings' | 'error' | 'nextAttemptAt'>>;
 export class TranscriptQueue {
   private readonly keys: string[];
@@ -122,6 +167,14 @@ export class TranscriptQueue {
   }
   async finish(jobId: string, token: string, update: ManifestUpdate = {}): Promise<boolean> {
     return Boolean(await this.run(UPDATE, [jobId, token, 'finish', JSON.stringify(update)]));
+  }
+  async claimRelabel(jobId: string, expectedRevision: string): Promise<string | null> {
+    const token = 'relabel:' + randomUUID();
+    return await this.run(RELABEL, [jobId, token, expectedRevision, 'claim']) ? token : null;
+  }
+  async finishRelabel(jobId: string, token: string, expectedRevision: string, revision?: ArtifactManifest | string): Promise<boolean> {
+    const action = typeof revision === 'string' ? 'rollback' : revision ? 'publish' : 'release';
+    return Boolean(await this.run(RELABEL, [jobId, token, expectedRevision, action, typeof revision === 'string' ? revision : JSON.stringify(revision ?? null)]));
   }
   async fail(jobId: string, token: string, stage: 'original' | 'correction', error: string): Promise<void> {
     // Browser-facing errors are deliberately supplied as safe stage summaries.
