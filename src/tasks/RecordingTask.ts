@@ -18,7 +18,8 @@ export class RecordingTask extends Task<null, number | undefined> {
     page: Page,
     duration: number,
     slightlySecretId: string,
-    logger: Logger
+    logger: Logger,
+    private readonly sampleTabAudio = false
   ) {
     super(logger);
     this.userId = userId;
@@ -29,13 +30,17 @@ export class RecordingTask extends Task<null, number | undefined> {
     this.slightlySecretId = slightlySecretId;
   }
 
+  async hasTabAudio(): Promise<boolean> {
+    return this.page.evaluate(() => Boolean((window as any).screenAppZoomAudioActive?.()));
+  }
+
   protected async execute(): Promise<number | undefined> {
     const { mimeTypes } = getRecordingMimeTypesForExtension(config.uploaderFileExtension);
     const loneParticipantExitDelayMs = config.loneParticipantExitDelaySeconds * 1000;
 
     return this.page.evaluate(
-      async ({ teamId, duration, inactivityLimit, loneParticipantExitDelayMs, userId, slightlySecretId, activateInactivityDetectionAfter, activateInactivityDetectionAfterMinutes, mimeTypes }:
-        { teamId: string, duration: number, inactivityLimit: number, loneParticipantExitDelayMs: number, userId: string, slightlySecretId: string, activateInactivityDetectionAfter: string, activateInactivityDetectionAfterMinutes: number, mimeTypes: string[] }) => {
+      async ({ teamId, duration, inactivityLimit, loneParticipantExitDelayMs, userId, slightlySecretId, activateInactivityDetectionAfter, activateInactivityDetectionAfterMinutes, mimeTypes, sampleTabAudio }:
+        { teamId: string, duration: number, inactivityLimit: number, loneParticipantExitDelayMs: number, userId: string, slightlySecretId: string, activateInactivityDetectionAfter: string, activateInactivityDetectionAfterMinutes: number, mimeTypes: string[], sampleTabAudio: boolean }) => {
         let timeoutId: NodeJS.Timeout;
         let inactivitySilenceDetectionTimeout: NodeJS.Timeout;
 
@@ -112,6 +117,24 @@ export class RecordingTask extends Task<null, number | undefined> {
           mediaRecorder.start(chunkDuration);
           const recordingStartedAt = Date.now();
           const captureStartedAt = performance.timeOrigin + performance.now();
+          let speechAudioContext: AudioContext | undefined;
+          if (sampleTabAudio && stream.getAudioTracks().length) {
+            try {
+              speechAudioContext = new AudioContext();
+              const analyser = speechAudioContext.createAnalyser();
+              analyser.fftSize = 8192;
+              speechAudioContext.createMediaStreamSource(stream).connect(analyser);
+              const buffer = new Float32Array(analyser.fftSize);
+              void speechAudioContext.resume().catch(() => undefined);
+              (window as any).screenAppZoomAudioActive = () => {
+                analyser.getFloatTimeDomainData(buffer);
+                const meanSquare = buffer.reduce((sum, sample) => sum + sample * sample, 0) / buffer.length;
+                return meanSquare > 0.000064;
+              };
+            } catch {
+              console.warn('Zoom tab audio level unavailable for participant capture');
+            }
+          }
           const initialAloneGraceMs = activateInactivityDetectionAfterMinutes * 60 * 1000;
 
           const stopTheRecording = async () => {
@@ -135,6 +158,10 @@ export class RecordingTask extends Task<null, number | undefined> {
               console.error('Error stopping recorder or flushing final chunks:', error);
             } finally {
               stream.getTracks().forEach((track) => track.stop());
+              if (speechAudioContext) {
+                delete (window as any).screenAppZoomAudioActive;
+                void speechAudioContext.close().catch(() => undefined);
+              }
 
               // Cleanup recording timer
               clearTimeout(timeoutId);
@@ -320,7 +347,8 @@ export class RecordingTask extends Task<null, number | undefined> {
         slightlySecretId: this.slightlySecretId,
         activateInactivityDetectionAfterMinutes: config.activateInactivityDetectionAfter,
         activateInactivityDetectionAfter: new Date(new Date().getTime() + config.activateInactivityDetectionAfter * 60 * 1000).toISOString(),
-        mimeTypes
+        mimeTypes,
+        sampleTabAudio: this.sampleTabAudio
       }
     );
   }

@@ -378,12 +378,13 @@ export class ZoomBot extends BotBase {
       this.page,
       duration,
       this.slightlySecretId.toString(),
-      this._logger
+      this._logger,
+      Boolean(uploader.setParticipantTimeline)
     );
     const captureStartedAt = await recordingTask.runAsync(null);
     const finishTimeline = captureStartedAt !== undefined && uploader.setParticipantTimeline
       ? trackParticipants(this.page, displayName, captureStartedAt, this._logger, 'Zoom',
-        () => openZoomParticipantReader(client), { requireSpeech: true })
+        () => openZoomParticipantReader(client, () => recordingTask.hasTabAudio()), { requireSpeech: true })
       : undefined;
   
     this._logger.info('Waiting for recording duration:', config.maxRecordingDuration, 'minutes...');

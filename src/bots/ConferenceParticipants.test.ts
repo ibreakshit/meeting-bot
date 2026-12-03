@@ -37,3 +37,27 @@ test('Zoom reads active tiles from the webclient iframe', async () => {
     await browser.close();
   }
 });
+
+test('Zoom reads the unmuted speaker in the default speaker view', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(await readFile(join(__dirname, 'fixtures/zoom-speaker-view.html'), 'utf8'));
+    let audioActive = true;
+    const reader = openZoomParticipantReader(page, async () => audioActive);
+    const sample = await reader.read('Recorder');
+    assert.deepEqual(sample.participants.map(({ name, speaking }) => ({ name, speaking })), [
+      { name: 'Robin Field', speaking: true }
+    ]);
+    audioActive = false;
+    assert.equal((await reader.read('Recorder')).participants[0]?.speaking, false);
+    audioActive = true;
+    await page.evaluate(() => {
+      const template = document.querySelector<HTMLTemplateElement>('#muted-tile')!;
+      document.querySelector('.single-main-container__video-frame')?.replaceWith(template.content.cloneNode(true));
+    });
+    assert.equal((await reader.read('Recorder')).participants[0]?.speaking, false);
+  } finally {
+    await browser.close();
+  }
+});
