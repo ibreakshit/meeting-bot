@@ -7,7 +7,7 @@ import express, { ErrorRequestHandler, Request, RequestHandler, Response } from 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { createRecordingDownloadHandler, RecordingStorageClient } from './download';
-import { renderAccounts, renderBotSettings, renderHistory, renderHistoryRows, renderSchedule } from './views';
+import { renderAccounts, renderBotSettings, renderHistory, renderHistoryRows, renderSchedule, renderScheduleRow } from './views';
 import { getBotSettings, isValidBotName } from './settings';
 import { BotThumbnailStore, InvalidBotThumbnailError, validThumbnailId } from './thumbnails';
 import { InvalidManualInviteError, ManualInvitation } from './runtime';
@@ -241,7 +241,10 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
     const group = runtime.view().groups.find(group => group.id === req.params.id);
     if (!group) return res.status(404).json({ error: 'Meeting no longer available' });
     await store.update(state => { const revision = ++state.overrideRevision; for (const key of group.memberKeys) state.overrides[key] = { mode: req.body.mode, revision }; });
-    await runtime.tick(); res.json({ success: true });
+    await runtime.tick();
+    const updated = runtime.view().groups.find(item => item.id === group.id);
+    const records = updated ? (await ledger.listDispatches()).filter(dispatch => dispatch.memberInstanceKeys.some(key => updated.memberKeys.includes(key))) : [];
+    res.json({ success: true, meetingRow: updated && renderScheduleRow(updated, records, config) });
   }));
   dashboard.post('/calendars/watch', guard, postGuard, express.json({ limit: '16kb' }), asyncRoute(async (req, res) => {
     if (!text(req.body?.accountId) || !text(req.body?.calendarId) || typeof req.body.watched !== 'boolean') return res.status(400).json({ error: 'Invalid calendar selection' });
