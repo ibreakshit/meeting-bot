@@ -13,6 +13,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 
+MEET_TALKING_INTERVAL_PADDING_SECONDS = 0.25
+
+
 class AlignmentUnavailableError(RuntimeError):
     """Cached language alignment cannot run; original ASR remains usable."""
 
@@ -87,7 +90,14 @@ def overlap_seconds(first, second):
 
 
 def map_speakers(diarization, observed):
-    participants = grouped_intervals(observed, 'name')
+    # Give Meet's talking indicator time to catch up before measuring overlap.
+    padded = [
+        {'name': interval['name'],
+         'start': max(0, interval['start'] - MEET_TALKING_INTERVAL_PADDING_SECONDS),
+         'end': interval['end'] + MEET_TALKING_INTERVAL_PADDING_SECONDS}
+        for interval in observed
+    ]
+    participants = grouped_intervals(padded, 'name')
     mapping = {}
     for speaker, turns in grouped_intervals(diarization, 'speaker').items():
         duration = sum(end - start for start, end in turns)
