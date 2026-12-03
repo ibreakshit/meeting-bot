@@ -91,6 +91,7 @@ export class ZoomBot extends BotBase {
     await installBotCamera(this.page, { thumbnailId: params.thumbnailId, bearerToken: params.bearerToken, authBaseUrlV2: config.authBaseUrlV2 });
 
     const pointerEvents = await observePointerInput(this.page);
+    await this.prepareZoomClientPermissions();
     await this.page.route('**/*.exe', route => route.abort());
     let client: Page | Frame = this.page;
     let stopDismissingNotices: (() => Promise<void>) | undefined;
@@ -122,6 +123,32 @@ export class ZoomBot extends BotBase {
     }
 
     pushState('finished');
+  }
+
+  private async prepareZoomClientPermissions(): Promise<void> {
+    const page = this.page;
+    const isZoom = ({ protocol, hostname }: URL) =>
+      protocol === 'https:' && (hostname === 'zoom.us' || hostname.endsWith('.zoom.us'));
+    const grants = new Map<string, Promise<void>>();
+    await page.route(isZoom, async route => {
+      const request = route.request();
+      const type = request.resourceType();
+      if (type === 'document' || type === 'script') {
+        // The launcher can redirect to app.zoom.us while loading scripts from a separate Zoom host.
+        // Apply the existing media permission policy to the document's origin before its app starts.
+        const documentUrl = new URL(type === 'document' ? request.url() : request.frame().url());
+        if (isZoom(documentUrl)) {
+          const { origin } = documentUrl;
+          let grant = grants.get(origin);
+          if (!grant) {
+            grant = page.context().grantPermissions(['microphone', 'camera'], { origin });
+            grants.set(origin, grant);
+          }
+          await grant;
+        }
+      }
+      await route.fallback();
+    });
   }
 
   private async checkJoinWall(root: Page | Frame): Promise<void> {
@@ -213,8 +240,7 @@ export class ZoomBot extends BotBase {
         const closing = await (await prompt.isVisible() ? prompt : dismiss).elementHandle({ timeout: 1000 });
         if (!closing) continue;
         try {
-          const customButton = await dismiss.evaluate(element => !element.matches('button, a[href], input'));
-          await pressControl(dismiss, checkWall, customButton ? 'Space' : 'Enter');
+          await pressControl(dismiss, checkWall);
           await closing.waitForElementState('hidden', { timeout: 5000 });
         } finally {
           await closing.dispose();

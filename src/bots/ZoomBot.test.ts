@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { join as joinPath } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import { createLogger } from 'winston';
@@ -28,7 +30,7 @@ const pages: Record<string, string> = {
   '/wc/123/join': `<!doctype html><body style="margin:0">${clickLog}<iframe id="webclient" src="/wc/frame" style="width:1200px;height:700px;border:0"></iframe></body>`,
   '/wc/frame': `<!doctype html><body>${clickLog}
     <div id="prompt" style="position:absolute;left:300px;top:400px"><p>Do you want people to see you in the meeting?</p>
-      <span id="continue" role="button" tabindex="0" onkeydown="if(event.key === ' ') { event.preventDefault(); document.querySelector('#prompt').remove(); }" onclick="document.querySelector('#prompt').remove()">Continue without microphone and camera</span></div>
+      <button id="continue" onclick="document.querySelector('#prompt').remove()">Continue without microphone and camera</button></div>
     <div class="grecaptcha-badge">
       <iframe title="reCAPTCHA" src="about:blank"></iframe>
     </div>
@@ -53,7 +55,8 @@ const passcodeFrame = `<!doctype html><body>${clickLog}
 type Click = { id?: string; trusted: boolean; detail: number; moves: number };
 type FixtureBot = { page: import('playwright').Page; joinMeeting(params: JoinParams & { pushState(status: BotStatus): void }): Promise<void>; recordMeetingPage(): Promise<void> };
 
-async function zoomFixture(t: import('node:test').TestContext, frame: string, launcher = pages['/j/123']) {
+async function zoomFixture(t: import('node:test').TestContext, frame: string, launcher = pages['/j/123'],
+  registerRoutes?: (context: import('playwright').BrowserContext) => Promise<void>) {
 
   const portServer = createServer();
   await new Promise<void>(resolve => portServer.listen(0, '127.0.0.1', resolve));
@@ -70,6 +73,8 @@ async function zoomFixture(t: import('node:test').TestContext, frame: string, la
     return body ? route.fulfill({ contentType: 'text/html; charset=utf-8', body }) : route.fulfill({ status: 404, body: '' });
   });
 
+  await registerRoutes?.(connection.contexts()[0]);
+
   const previous = { cdp: config.chromeCdpUrl, wait: config.joinWaitTime };
   config.chromeCdpUrl = `http://127.0.0.1:${address.port}`;
   config.joinWaitTime = 0.2;
@@ -80,7 +85,8 @@ async function zoomFixture(t: import('node:test').TestContext, frame: string, la
   // Recording and uploads are outside this fixture; capture what the join left behind instead.
   bot.recordMeetingPage = async () => {
     result.clicks = JSON.parse(await bot.page.evaluate(() => sessionStorage.clicks || '[]'));
-    result.guestName = await bot.page.frameLocator('iframe#webclient').locator('body').getAttribute('data-guest-name') ?? undefined;
+    const client = bot.page.frames().find(frame => frame.name() === 'webclient') ?? bot.page;
+    result.guestName = await client.locator('body').getAttribute('data-guest-name') ?? undefined;
   };
   const join = (passcode?: string) => bot.joinMeeting({
     url: 'https://zoom.us/j/123', name: 'Meeting assistant', passcode,
@@ -97,7 +103,7 @@ test('zoom guests reach the web client with keyboard input only', { timeout: 60_
   assert.deepEqual(result.states, ['joined', 'finished']);
   assert.equal(result.guestName, 'Meeting assistant');
   const { clicks } = result;
-  assert.deepEqual(clicks.map(click => click.id).filter(id => id !== 'join'), ['cookies', 'browser']);
+  assert.deepEqual(clicks.map(click => click.id).filter(id => id !== 'join'), ['cookies', 'browser', 'continue']);
   assert.equal(clicks.filter(click => click.id === 'join').length, 1, 'join is clicked once');
   for (const click of clicks) {
     assert.equal(click.trusted, true, `${click.id} must receive a trusted click`);
@@ -160,3 +166,46 @@ for (const [wall, expected] of [
     await bot.page.close();
   });
 }
+
+test('Zoom applies the meeting device permissions before a regional client opens its mouse-only prompt', { timeout: 30_000 }, async t => {
+  const html = readFileSync(joinPath(__dirname, 'fixtures', 'zoom-device-prompt.html'), 'utf8').replace('<body>', `<body>${clickLog}`);
+  const launcher = '<a href="https://app.zoom.us/wc/frame">Join from your browser</a>';
+  const { bot, result, join } = await zoomFixture(t, '', launcher, async context => {
+    await context.route('https://app.zoom.us/wc/frame', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: html }));
+    await context.route('https://us06st1.zoom.us/web_client/fixture.js', route => route.fulfill({
+      contentType: 'application/javascript',
+      body: `(async () => {
+        const dialog = document.querySelector('[role=dialog]');
+        const dismiss = dialog.querySelector('[role=button]');
+        dismiss.addEventListener('click', () => dialog.remove());
+        document.addEventListener('keydown', event => {
+          if (event.target !== dismiss) return;
+          document.body.dataset.promptFocus = [event.target.getAttribute('role'), event.target.textContent.trim(), event.key].join('|');
+        });
+        const permissions = await Promise.all(['camera', 'microphone'].map(name => navigator.permissions.query({ name })));
+        document.body.dataset.mediaPermissions = permissions.map(permission => permission.state).join(',');
+        if (permissions.every(permission => permission.state === 'granted')) dialog.remove();
+        document.querySelector('#join').onclick = () => {
+          if (dialog.isConnected || document.querySelector('#input-for-pwd').value !== '910449') return;
+          document.body.dataset.guestName = document.querySelector('#input-for-name').value;
+          document.body.insertAdjacentHTML('beforeend', '<div id=wc-footer>2 participants</div>');
+        };
+      })();`,
+    }));
+  });
+  try {
+    await join('910449');
+  } catch (error) {
+    const state = await bot.page.locator('body').evaluate(element => ({
+      media: element.dataset.mediaPermissions, promptFocus: element.dataset.promptFocus,
+    }));
+    assert.fail(`${String(error)}
+${JSON.stringify(state)}`);
+  }
+  assert.deepEqual(result.states, ['joined', 'finished']);
+  assert.equal(result.guestName, 'Meeting assistant');
+  assert.equal(await bot.page.locator('body').getAttribute('data-media-permissions'), 'granted,granted');
+  const clicks: Click[] = await bot.page.locator('body').evaluate(() => JSON.parse(sessionStorage.clicks || '[]'));
+  assert.deepEqual(clicks, [{ id: 'join', trusted: true, detail: 0, moves: 0 }]);
+  await bot.page.close();
+});
