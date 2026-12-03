@@ -40,6 +40,11 @@ test('expanded deployment preserves durable queue and isolates each recording wo
     assert.deepEqual(scheduler.ports?.map(port => [port.host_ip, port.target]), [['127.0.0.1', 3001]]);
     assert.ok(scheduler.healthcheck?.test.some(part => part.includes('/health')));
     assert.equal(scheduler.volumes?.find(volume => volume.target === '/data')?.source, 'scheduler-state');
+    assert.equal(scheduler.environment.SCHEDULER_DELETE_WORKER_ROOTS, '/worker-artifacts/1:/worker-artifacts/2');
+    for (const id of [1, 2]) {
+      assert.equal(scheduler.volumes?.find(volume => volume.target === `/worker-artifacts/${id}/recordings`)?.source, `worker-${id}-recordings`);
+      assert.equal(scheduler.volumes?.find(volume => volume.target === `/worker-artifacts/${id}/debug`)?.source, `worker-${id}-debug`);
+    }
     const privateSources = new Set<string>();
     for (const id of [1, 2]) {
       const worker = config.services[`meeting-bot-${id}`];
