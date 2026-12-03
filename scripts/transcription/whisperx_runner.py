@@ -9,7 +9,7 @@ import os
 import sys
 import time
 import warnings
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 
@@ -98,7 +98,7 @@ def map_speakers(diarization, observed):
         for interval in observed
     ]
     participants = grouped_intervals(padded, 'name')
-    mapping = {}
+    matches_by_name = defaultdict(list)
     for speaker, turns in grouped_intervals(diarization, 'speaker').items():
         duration = sum(end - start for start, end in turns)
         overlaps = {name: overlap_seconds(turns, intervals) for name, intervals in participants.items()}
@@ -108,9 +108,17 @@ def map_speakers(diarization, observed):
         support = overlaps[name]
         # Require a majority of both diarized speech and observed overlap, including overlap with other names.
         if support >= 0.6 * duration and support >= 0.6 * sum(overlaps.values()):
-            mapping[speaker] = {'name': name, 'confidence': round(support / duration, 4)}
-    assignments = Counter(entry['name'] for entry in mapping.values())
-    return {speaker: entry for speaker, entry in mapping.items() if assignments[entry['name']] == 1}
+            matches_by_name[name].append((support, speaker, support / duration))
+
+    mapping = {}
+    for name, matches in matches_by_name.items():
+        ranked = sorted(matches, key=lambda match: (-match[0], match[1]))
+        for rank, (_, speaker, confidence) in enumerate(ranked, 1):
+            mapping[speaker] = {
+                'name': f'{name} {rank}' if len(matches) > 1 else name,
+                'confidence': round(confidence, 4),
+            }
+    return mapping
 
 
 def named_result(result, mapping, format_for_download=False):

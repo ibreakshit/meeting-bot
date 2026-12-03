@@ -192,11 +192,43 @@ class NamedSpeakerTests(unittest.TestCase):
 
         self.assertEqual(map_speakers(diarization, observed), {})
 
-    def test_duplicate_assignments_are_removed(self):
+    def test_autolabs_names_are_numbered_by_matched_talk_time(self):
+        from whisperx_runner import map_speakers, named_result
+        # Compact intervals reproduce the three voices and overlap ratios from AutoLabs.
+        diarization = [{'speaker': 'SPEAKER_02', 'start': 0, 'end': 2},
+                       {'speaker': 'SPEAKER_00', 'start': 10, 'end': 401},
+                       {'speaker': 'SPEAKER_01', 'start': 500, 'end': 1179}]
+        observed = [{'name': '유준하', 'start': .25, 'end': 1.39},
+                    {'name': 'Jiho Kang', 'start': .25, 'end': .453},
+                    {'name': '유준하', 'start': 10.25, 'end': 385.11},
+                    {'name': 'Jiho Kang', 'start': 10.25, 'end': 109.53},
+                    {'name': 'Jiho Kang', 'start': 500.25, 'end': 1151.59},
+                    {'name': '유준하', 'start': 500.25, 'end': 614.78}]
+
+        mapping = map_speakers(diarization, observed)
+        self.assertEqual(mapping, {'SPEAKER_00': {'name': '유준하 1', 'confidence': .96},
+                                   'SPEAKER_01': {'name': 'Jiho Kang', 'confidence': .96},
+                                   'SPEAKER_02': {'name': '유준하 2', 'confidence': .82}})
+        result = {'segments': [{'speaker': 'SPEAKER_00 / SPEAKER_02'}]}
+        self.assertEqual(named_result(result, mapping)['segments'][0]['speakerName'], '유준하 1 / 유준하 2')
+        self.assertEqual(named_result(result, mapping, format_for_download=True)['segments'][0]['speaker'],
+                         '유준하 1 (SPEAKER_00) / 유준하 2 (SPEAKER_02)')
+
+    def test_scout_mapping_keeps_three_distinct_names(self):
         from whisperx_runner import map_speakers
-        self.assertEqual(map_speakers([{'speaker': 'A', 'start': 0, 'end': 5},
-                                       {'speaker': 'B', 'start': 5, 'end': 10}],
-                                      [{'name': 'Jiho', 'start': 0, 'end': 10}]), {})
+        # Scout's short Josh turn reaches the threshold after padding merges the observations.
+        diarization = [{'speaker': 'SPEAKER_00', 'start': 0, 'end': 8},
+                       {'speaker': 'SPEAKER_01', 'start': 10, 'end': 12},
+                       {'speaker': 'SPEAKER_02', 'start': 20, 'end': 30}]
+        observed = [{'name': 'Jiho Kang', 'start': 0, 'end': 8},
+                    {'name': 'Josh Bunyan', 'start': 10.25, 'end': 10.75},
+                    {'name': 'Josh Bunyan', 'start': 11, 'end': 11.5},
+                    {'name': 'David Neilsen', 'start': 20, 'end': 30}]
+
+        self.assertEqual(map_speakers(diarization, observed),
+                         {'SPEAKER_00': {'name': 'Jiho Kang', 'confidence': 1},
+                          'SPEAKER_01': {'name': 'Josh Bunyan', 'confidence': .875},
+                          'SPEAKER_02': {'name': 'David Neilsen', 'confidence': 1}})
 
     def test_prompt_and_names_are_saved_while_original_labels_remain(self):
         engine = RunnerTests().engine()
