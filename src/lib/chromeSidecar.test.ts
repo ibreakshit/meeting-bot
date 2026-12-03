@@ -147,10 +147,12 @@ test('Chrome sidecar presents m5\'s stock Linux Chrome to pages, frames, workers
   assert.deepEqual(identity.worker, identity.page);
   assert.deepEqual(identity.frame, linux);
   assert.equal(identity.doNotTrack, null);
-  assert.deepEqual(identity.screen, [1920, 1080, 1920, 1080]);
-  // Chrome's own first window size on m5's screen, measured once the window is shown.
-  await page.waitForFunction(() => outerWidth > 0);
-  assert.deepEqual(await page.evaluate(() => [outerWidth, outerHeight, innerWidth]), [945, 1060, 921]);
+  assert.deepEqual(identity.screen, [2560, 1440, 2560, 1440]);
+  // Chrome uses the real maximized window and viewport provided by Mutter.
+  await page.waitForFunction(() => outerWidth === screen.availWidth && outerHeight === screen.availHeight);
+  const windowSize = await page.evaluate(() => ({ outerWidth, outerHeight, innerWidth, innerHeight, devicePixelRatio }));
+  assert.deepEqual([windowSize.outerWidth, windowSize.outerHeight, windowSize.innerWidth, windowSize.devicePixelRatio], [2560, 1440, 2560, 1]);
+  assert.ok(windowSize.innerHeight > 0 && windowSize.innerHeight < windowSize.outerHeight);
   assert.deepEqual(identity.media, [true, true, true], 'dark appearance and a mouse, as on m5');
   assert.equal(identity.webgl, false, 'hardware acceleration off, as in m5\'s reference run');
   assert.deepEqual(identity.devices, ['audiooutput'], 'a speaker and no microphone or camera, as on m5');

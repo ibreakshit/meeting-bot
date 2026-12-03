@@ -14,7 +14,8 @@ The images then went to both production workers, and the production bot, invited
 - `Dockerfile.chrome-cdp` builds on Ubuntu 26.04 with m5's Chrome build (158.0.8127.107), m5's font packages and fontconfig rules (`language-selector-common`), mutter, the desktop portal, D-Bus, PulseAudio, the `en_US.UTF-8` locale and the Asia/Seoul time zone.
 - `docker/chrome-cdp/gsettings.override` sets m5's GNOME appearance: dark colour scheme, Yaru-dark, m5's interface fonts, font rendering, Korean keyboard layout and window buttons.
   Chrome reads the dark preference from the desktop portal, the same way it does on m5.
-- `scripts/start-chrome-cdp.sh` runs a headless GNOME (mutter) Wayland session on one 1920x1080 monitor and starts Chrome with `--ozone-platform=wayland` and `--disable-gpu`, with a fresh empty profile on every start.
+- `scripts/start-chrome-cdp.sh` ran a headless GNOME (mutter) Wayland session on one 1920x1080 monitor for this comparison and started Chrome with `--ozone-platform=wayland` and `--disable-gpu`, with a fresh empty profile on every start.
+  The current default is a 2560x1440 monitor with Chrome maximized so Meet leaves more room for participant tiles when People is open.
   The session, its bus, its compositor and the virtual mouse are each required: if any of them stops, the sidecar stops so Docker can restart it.
 - `docker/chrome-cdp/virtual-pointer.py` opens a mutter remote-desktop session, which gives the session a mouse and keyboard as m5 has, so pages see `(pointer: fine)` and `(hover: hover)`.
   It parks the pointer at the bottom-right corner, outside Chrome's window, and never moves it; the bot still joins by keyboard with zero pointer events.

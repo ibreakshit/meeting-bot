@@ -20,6 +20,7 @@ import { getRecordingMimeTypesForExtension } from '../lib/recording';
 import { getGoogleMeetDisplayName } from '../util/googleMeetDisplayName';
 import { humanClick } from '../lib/humanCursor';
 import { describeMeetFocus, googleMeetControls, pressMeetControl, typeMeetName } from './googleMeetKeyboard';
+import { startMeetCapture } from './googleMeetCapture';
 import { trackMeetParticipants } from './googleMeetParticipants';
 
 const KNOCK_INTERVAL_MS = 60_000;
@@ -704,9 +705,10 @@ export class GoogleMeetBot extends MeetBotBase {
 
     const { mimeTypes } = getRecordingMimeTypesForExtension(config.uploaderFileExtension);
 
-    // Inject the MediaRecorder code into the browser context using page.evaluate
-    const participantClockStart = await this.page.evaluate(
-      async ({ teamId, duration, inactivityLimit, loneParticipantExitDelayMs, userId, slightlySecretId, activateInactivityDetectionAfter, activateInactivityDetectionAfterMinutes, mimeTypes, leaveCallSelector }:
+    const capture = await this.page.evaluateHandle(startMeetCapture);
+    // Run MediaRecorder in the page that owns the capture stream.
+    const participantClockStart = await capture.evaluate(
+      async (capture, { teamId, duration, inactivityLimit, loneParticipantExitDelayMs, userId, slightlySecretId, activateInactivityDetectionAfter, activateInactivityDetectionAfterMinutes, mimeTypes, leaveCallSelector }:
       { teamId:string, userId: string, duration: number, inactivityLimit: number, loneParticipantExitDelayMs: number, slightlySecretId: string, activateInactivityDetectionAfter: string, activateInactivityDetectionAfterMinutes: number, mimeTypes: string[], leaveCallSelector: string }) => {
         let timeoutId: NodeJS.Timeout;
         let inactivitySilenceDetectionTimeout: NodeJS.Timeout;
@@ -728,23 +730,8 @@ export class GoogleMeetBot extends MeetBotBase {
         async function startRecording() {
           console.log('Participant detection is active immediately; silence detection activates after', activateInactivityDetectionAfter);
 
-          // Check for the availability of the mediaDevices API
-          if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-            console.error('MediaDevices or getDisplayMedia not supported in this browser.');
-            return;
-          }
-          
-          const stream: MediaStream = await navigator.mediaDevices.getDisplayMedia({
-            video: true,
-            audio: {
-              autoGainControl: false,
-              channels: 2,
-              channelCount: 2,
-              echoCancellation: false,
-              noiseSuppression: false,
-            },
-            preferCurrentTab: true,
-          } as DisplayMediaStreamOptions);
+          if (!capture) return;
+          const { stream } = capture;
 
           // Check if we actually got audio tracks
           const audioTracks = stream.getAudioTracks();
@@ -811,7 +798,7 @@ export class GoogleMeetBot extends MeetBotBase {
             } catch (error) {
               console.error('Error stopping recorder or flushing final chunks:', error);
             } finally {
-              stream.getTracks().forEach((track) => track.stop());
+              capture.stop();
 
               // Cleanup recording timer
               clearTimeout(timeoutId);
@@ -1285,7 +1272,10 @@ export class GoogleMeetBot extends MeetBotBase {
         mimeTypes,
         leaveCallSelector: MEET_LEAVE_CALL_SELECTOR,
       }
-    );
+    ).catch(async error => {
+      await capture.evaluate(capture => capture?.stop()).catch(() => undefined);
+      throw error;
+    }).finally(() => capture.dispose());
   
     this._logger.info('Waiting for recording duration', config.maxRecordingDuration, 'minutes...');
     const processingTime = 0.2 * 60 * 1000;

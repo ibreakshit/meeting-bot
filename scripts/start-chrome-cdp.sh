@@ -8,8 +8,8 @@ export CHROME_CDP_PROXY_PORT="${CHROME_CDP_PROXY_PORT:-9223}"
 export CHROME_URL="${CHROME_URL:-about:blank}"
 
 # The sidecar runs Chrome the way m5 does: a GNOME (mutter) Wayland session on one
-# 1920x1080 monitor, with the locale, time zone and appearance the image sets.
-CHROME_SCREEN_SIZE="${CHROME_SCREEN_SIZE:-1920x1080}"
+# 2560x1440 monitor, with the locale, time zone and appearance the image sets.
+CHROME_SCREEN_SIZE="${CHROME_SCREEN_SIZE:-2560x1440}"
 # m5 has 32 CPU threads; Chrome reads the count through libc (see sysinfo-shim.c).
 export CHROME_CPU_COUNT="${CHROME_CPU_COUNT:-32}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -124,6 +124,7 @@ LD_PRELOAD=/usr/local/lib/libsysinfo-shim.so google-chrome-stable \
   --auto-accept-this-tab-capture \
   --no-first-run \
   --no-default-browser-check \
+  --start-maximized \
   --disable-dev-shm-usage \
   --disable-background-timer-throttling \
   --disable-backgrounding-occluded-windows \
