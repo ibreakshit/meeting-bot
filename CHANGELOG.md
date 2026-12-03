@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Calendar and participant hints for Whisper, with Google Meet display names where speaking overlap supports a match.
 
 ### Changed
+- Number transcript speaker names by matched talk time when several diarized speakers match the same participant.
 - Google Meet admission uses the keyboard for guest prompts, name entry, and joining.
 
 ### Deprecated

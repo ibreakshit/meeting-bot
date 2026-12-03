@@ -157,11 +157,11 @@ test('consecutive speaker segments form readable turns while preserving correcti
       const original = url.searchParams.get('version') === 'original';
       return route.fulfill({ json: { originalState: 'ready', correctionState: 'ready', selectedVersion: original ? 'original' : 'corrected', selectedRevision: 'r', correctedAvailable: true, warnings: [],
         segments: [
-          { id: 's1', speaker: 'SPEAKER_00', start: 12, text: 'We use' },
-          { id: 's2', speaker: 'SPEAKER_00', start: 15, text: original ? 'gloomit' : 'Google Meet' },
-          { id: 's3', speaker: 'SPEAKER_00', start: 20, text: '. It works.' },
-          { id: 's4', speaker: 'SPEAKER_01', start: 30, text: 'I see.' },
-          { id: 's5', speaker: 'SPEAKER_00', start: 43, text: 'Yes.' },
+          { id: 's1', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 12, text: 'We use' },
+          { id: 's2', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 15, text: original ? 'gloomit' : 'Google Meet' },
+          { id: 's3', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 20, text: '. It works.' },
+          { id: 's4', speaker: 'SPEAKER_01', speakerName: '유준하 2', start: 30, text: 'I see.' },
+          { id: 's5', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 43, text: 'Yes.' },
           { id: 's6', start: 50, text: 'Unidentified speaker.' },
           { id: 's7', start: 55, text: 'Another unidentified speaker.' },
         ], corrections: original ? [] : [{ original: 'gloomit', replacement: 'Google Meet', correctedRange: { segmentId: 's2', start: 0, end: 11 } }] } });
@@ -169,9 +169,11 @@ test('consecutive speaker segments form readable turns while preserving correcti
     await page.goto('http://fixture.test/history'); await page.getByRole('button', { name: 'View meeting' }).click();
     const turns = page.locator('.transcript-turn'); await turns.first().waitFor();
     assert.equal(await turns.count(), 5);
-    assert.equal(await turns.first().locator('h3').innerText(), 'SPEAKER_00 · 00:12');
+    assert.equal(await turns.first().locator('h3').innerText(), '유준하 1 · 00:12');
     assert.equal(await turns.first().locator('p').innerText(), 'We use Google Meet. It works.');
-    assert.equal(await turns.nth(2).locator('h3').innerText(), 'SPEAKER_00 · 00:43');
+    assert.equal(await turns.nth(1).locator('h3').innerText(), '유준하 2 · 00:30');
+    assert.equal(await turns.nth(1).locator('h3').getAttribute('title'), 'SPEAKER_01');
+    assert.equal(await turns.nth(2).locator('h3').innerText(), '유준하 1 · 00:43');
     const correctedWord = turns.first().locator('.transcript-change');
     assert.equal(await correctedWord.innerText(), 'Google Meet');
     await correctedWord.focus();
