@@ -126,7 +126,9 @@ test('Schedule offers the opposite bot action and switches in place', { timeout:
   const waiting = other('waiting', 'Unscheduled meeting', now + 7200000, now + 9000000);
   const active = other('active', 'In progress', now - 60000, now + 600000);
   const ended = other('ended', 'Ended meeting', now - 7200000, now - 3600000);
-  f.deps.ledger.listDispatches = async () => [dispatchRecord({ memberInstanceKeys: ['active'], state: 'picked_up' })];
+  const pickedUp = dispatchRecord({ memberInstanceKeys: ['active'], state: 'picked_up' });
+  let pickedUpDuringSave = false;
+  f.deps.ledger.listDispatches = async () => pickedUpDuringSave ? [pickedUp, dispatchRecord({ state: 'picked_up' })] : [pickedUp];
   const view = f.deps.runtime.view;
   f.deps.runtime.view = () => ({ ...view(), groups: [
     { ...upcoming, join: f.state.overrides.k?.mode !== 'skip', reason: f.state.overrides.k?.mode === 'skip' ? 'skip override' : 'automatic' },
@@ -138,6 +140,8 @@ test('Schedule offers the opposite bot action and switches in place', { timeout:
     try {
       const page = await browser.newPage();
       await page.context().addCookies([{ name: 'scheduler_session', value: cookie(f).split('=')[1], url }]);
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
       for (const [size, width, height] of [['desktop', 1280, 900], ['mobile', 390, 844]] as const) {
         await page.setViewportSize({ width, height });
         await page.goto(url);
@@ -146,8 +150,8 @@ test('Schedule offers the opposite bot action and switches in place', { timeout:
         const labels = (title: string) => actions(title).getByRole('button').allTextContents();
         assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
         assert.deepEqual(await labels('Unscheduled meeting'), ['Schedule Bot', 'Reset']);
-        assert.deepEqual(await labels('In progress'), ['Schedule Bot', 'Skip', 'Reset']);
-        assert.deepEqual(await labels('Ended meeting'), ['Schedule Bot', 'Skip', 'Reset']);
+        assert.equal(await actions('In progress').count(), 0);
+        assert.equal(await actions('Ended meeting').count(), 0);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
         const artifacts = process.env.SCHEDULE_SCREENSHOT_DIR;
         if (artifacts) await page.screenshot({ path: join(artifacts, size + '-will-join.png'), fullPage: true });
@@ -168,6 +172,17 @@ test('Schedule offers the opposite bot action and switches in place', { timeout:
         assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
         await page.reload();
         assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
+        const row = page.locator('.meeting-row').filter({ has: page.getByRole('heading', { name: 'Meeting', exact: true }) });
+        const details = row.getByText('Meeting details', { exact: true });
+        f.deps.runtime.tick = async () => { pickedUpDuringSave = true; };
+        await controls.getByRole('button', { name: 'Skip', exact: true }).press('Enter');
+        await controls.waitFor({ state: 'detached', timeout: 3000 });
+        assert.equal(await details.evaluate(element => element === document.activeElement), true);
+        assert.equal(await page.locator('#feedback').textContent(), '');
+        assert.deepEqual(errors, []);
+        pickedUpDuringSave = false;
+        f.deps.runtime.tick = async () => undefined;
+        delete f.state.overrides.k;
       }
     } finally { await browser.close(); }
   });
