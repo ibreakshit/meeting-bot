@@ -12,6 +12,7 @@ shift 2
 segments=
 diarization=
 context=
+relabel_input=
 case "$stage" in
   transcribe) ;;
   realign)
@@ -20,26 +21,37 @@ case "$stage" in
     diarization=$(realpath -e -- "$4")
     shift 4
     ;;
+  relabel)
+    [[ $# == 4 && $1 == --relabel-input && $3 == --output-dir ]]
+    relabel_input=$(realpath -e -- "$2")
+    output=$4
+    ;;
   *) exit 2 ;;
 esac
-if [[ ${1:-} == --meeting-context ]]; then
-  context=$(realpath -e -- "$2")
-  shift 2
+if [[ $stage != relabel ]]; then
+  if [[ ${1:-} == --meeting-context ]]; then
+    context=$(realpath -e -- "$2")
+    shift 2
+  fi
+  [[ $# == 4 && $1 == --audio && $3 == --output-dir ]]
+  audio=$(realpath -e -- "$2")
+  output=$4
 fi
-[[ $# == 4 && $1 == --audio && $3 == --output-dir ]]
-audio=$(realpath -e -- "$2")
-output=$4
 
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-ln -s -- "$audio" "$scratch/recording"
 ln -s -- "$runner" "$scratch/whisperx_runner.py"
-inputs=(recording whisperx_runner.py)
-outputs=(transcript.json display.json transcript.txt transcript.srt transcript.vtt diarization.json result.json)
+inputs=(whisperx_runner.py)
+if [[ $stage == relabel ]]; then
+  ln -s -- "$relabel_input" "$scratch/relabel-input.json"
+  inputs+=(relabel-input.json)
+else
+  ln -s -- "$audio" "$scratch/recording"
+  inputs+=(recording)
+fi
 if [[ -n $context ]]; then
   ln -s -- "$context" "$scratch/meeting-input.json"
   inputs+=(meeting-input.json)
-  if [[ $stage == transcribe ]]; then outputs+=(meeting-context.json); fi
 fi
 if [[ $stage == realign ]]; then
   ln -s -- "$segments" "$scratch/segments.json"
@@ -64,12 +76,21 @@ export LD_LIBRARY_PATH="$venv/lib/python3.13/site-packages/av.libs:$venv/lib/ffm
 export NEMO_SPEECH_MODEL_DIR="$runtime/models/nemotron-diarization"
 export CRISPASR_CACHE_DIR="$runtime/models/forced-alignment"
 export WHISPER_CPP_URL=http://127.0.0.1:8090
-if [ "$1" = realign ]; then
-  set -- realign --segments segments.json --diarization diarization.json
+if [ "$1" = relabel ]; then
+  set -- relabel --relabel-input relabel-input.json
+else
+  if [ "$1" = realign ]; then
+    set -- realign --segments segments.json --diarization diarization.json
+  fi
+  if [ -f meeting-input.json ]; then set -- "$@" --meeting-context meeting-input.json; fi
+  set -- "$@" --audio recording
 fi
-if [ -f meeting-input.json ]; then set -- "$@" --meeting-context meeting-input.json; fi
-timeout --kill-after=3s 3600s "$venv/bin/python" whisperx_runner.py "$@" --audio recording --output-dir output >&2
-set -- transcript.json display.json transcript.txt transcript.srt transcript.vtt diarization.json result.json
+timeout --kill-after=3s 3600s "$venv/bin/python" whisperx_runner.py "$@" --output-dir output >&2
+if [ "$1" = relabel ] && [ ! -f output/transcript.json ]; then
+  set -- result.json
+else
+  set -- transcript.json display.json transcript.txt transcript.srt transcript.vtt diarization.json result.json
+fi
 if [ -f output/meeting-context.json ]; then set -- "$@" meeting-context.json; fi
 tar -cf - -C output "$@"
 '
@@ -80,5 +101,11 @@ tar -chf - -C "$scratch" "${inputs[@]}" |
     "bash -c '$remote_script' bash $stage" >"$scratch/result.tar"
 
 mkdir -p -- "$output"
-tar -xf "$scratch/result.tar" -C "$output" --no-same-owner --no-same-permissions \
-  "${outputs[@]}"
+outputs=(result.json)
+if [[ $stage != relabel ]] || tar -tf "$scratch/result.tar" | grep -Fx transcript.json >/dev/null; then
+  outputs+=(transcript.json display.json transcript.txt transcript.srt transcript.vtt diarization.json)
+  if [[ $stage == relabel || ( $stage == transcribe && -n $context ) ]]; then
+    outputs+=(meeting-context.json)
+  fi
+fi
+tar -xf "$scratch/result.tar" -C "$output" --no-same-owner --no-same-permissions "${outputs[@]}"

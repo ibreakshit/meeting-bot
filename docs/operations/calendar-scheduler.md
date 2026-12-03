@@ -193,6 +193,15 @@ TRANSCRIPTION_REDIS_URL=redis://127.0.0.1:6379 S3_BUCKET_NAME=recordings \
   npm run transcription:retry -- --job-id ID --stage correction
 ```
 
+With the transcription service environment loaded, run a label-only revision during an idle queue window. Use the current original revision shown by the status command.
+
+```sh
+npm run start:transcription -- relabel --job-id ID --revision CURRENT_REVISION
+npm run start:transcription -- relabel --job-id ID --revision CURRENT_REVISION --rollback-to PREVIOUS_REVISION
+```
+
+The command reads the saved Meet timeline, diarization, and original transcript artifacts. It preserves text, timing, and diarization IDs, and publishes only when it adds labels while preserving all existing assignments. It reports the old and candidate assignments for an unchanged or skipped revision. It requires a ready original and a completed correction stage with no published correction. Previous original revisions remain available for rollback.
+
 Long transcripts use bounded correction chunks with a shared meeting summary. All source sections are summarized before correction, and bounded reductions combine them so later topics can inform earlier chunks. Summaries are context hints; edits still require exact original text and owned source ranges. An overlong or timed-out correction chunk is split further without replaying completed chunks; unchanged patches are rejected. Summary references and requests are retained in the private correction audit. `TRANSCRIPTION_CORRECTION_INPUT_TOKENS` defaults to 3072 input tokens per request, and `TRANSCRIPTION_CORRECTION_REQUEST_TIMEOUT_SECONDS` defaults to 360.
 
 Correction-only retry starts from the immutable original and creates a new revision. Active ownership prevents concurrent retries. SIGTERM cancels the process group; expired ownership makes interrupted jobs reclaimable after 120 seconds. Transient service/storage failures persist retries at 5 and 30 seconds, for three attempts total.

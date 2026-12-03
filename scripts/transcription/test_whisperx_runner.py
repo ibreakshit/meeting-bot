@@ -214,3 +214,42 @@ class NamedSpeakerTests(unittest.TestCase):
             audit = json.loads((base / 'meeting-context.json').read_text())
             self.assertEqual(audit['hint'], context['hint'])
             self.assertEqual(audit['speakerMapping']['SPEAKER_00'], {'name': 'Jiho', 'confidence': 1})
+
+
+class RelabelTranscriptTests(unittest.TestCase):
+    def test_short_speaker_is_named_without_changing_text_or_original_labels(self):
+        import whisperx_runner
+        segment = {'speaker': 'SPEAKER_01', 'text': 'Original words.', 'start': 0, 'end': 2,
+                   'words': [{'word': 'Original', 'speaker': 'SPEAKER_01'}]}
+        native = {'language': 'en', 'segments': [segment], 'word_segments': segment['words']}
+        display = {'language': 'en', 'segments': [{**segment, 'id': 'stored-id'}]}
+        diarization = [{'speaker': 'SPEAKER_01', 'start': 0, 'end': 2}]
+        timeline = {'intervals': [{'name': 'Josh Bunyan', 'start': 0.25, 'end': 0.75},
+                                  {'name': 'Josh Bunyan', 'start': 1, 'end': 1.5}]}
+        context = {'speakerMapping': {}, 'hint': {'text': 'Josh'}}
+        engine = RunnerTests().engine()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            outcome = whisperx_runner.relabel_transcript(native, display, diarization, context, timeline, output, engine.write)
+            self.assertEqual(outcome['status'], 'changed')
+            self.assertEqual(outcome['after'], {'SPEAKER_01': 'Josh Bunyan'})
+            revised = json.loads((output / 'display.json').read_text())['segments'][0]
+            self.assertEqual(revised, {**display['segments'][0], 'speakerName': 'Josh Bunyan',
+                                       'words': [{**segment['words'][0], 'speakerName': 'Josh Bunyan'}]})
+            self.assertEqual(json.loads((output / 'transcript.json').read_text())['segments'][0]['text'], segment['text'])
+            self.assertEqual(engine.write.call_args.args[0]['segments'][0]['speaker'], 'Josh Bunyan (SPEAKER_01)')
+            self.assertNotIn('speakerName', segment)
+
+    def test_unchanged_or_regressing_mapping_never_renders_a_revision(self):
+        import whisperx_runner
+        intervals = [{'speaker': 'A', 'start': 0, 'end': 2}]
+        context = {'speakerMapping': {'A': {'name': 'Jiho', 'confidence': 0.8}}}
+        engine = RunnerTests().engine()
+        with tempfile.TemporaryDirectory() as directory:
+            for name, expected in [('Jiho', 'unchanged'), ('Josh', 'regression')]:
+                with self.subTest(name=name):
+                    timeline = {'intervals': [{'name': name, 'start': 0, 'end': 2}]}
+                    outcome = whisperx_runner.relabel_transcript({}, {}, intervals, context, timeline, Path(directory), engine.write)
+                    self.assertEqual(outcome['status'], expected)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+            engine.write.assert_not_called()

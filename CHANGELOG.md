@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Re-label a stored Google Meet transcript through an operator command, with revision rollback.
 - Delete meetings, recordings, and transcripts from History, with confirmation and retry support.
 - Initial project setup
 - Multi-platform meeting bot support (Google Meet, Microsoft Teams, Zoom)
