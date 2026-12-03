@@ -9,6 +9,8 @@ import { patchBotStatus } from '../services/botService';
 import { RecordingTask } from '../tasks/RecordingTask';
 import { ContextBridgeTask } from '../tasks/ContextBridgeTask';
 import { getWaitingPromise } from '../lib/promise';
+import { trackParticipants, saveParticipantTimeline } from './participantTimeline';
+import { openZoomParticipantReader } from './zoomParticipants';
 import createBrowserContext, { closeBotBrowser } from '../lib/chromium';
 import { Logger } from 'winston';
 import { handleUnsupportedMeetingError, handleWaitingAtLobbyError } from './MeetBotBase';
@@ -85,6 +87,7 @@ export class ZoomBot extends BotBase {
 
   private async joinMeeting({ pushState, ...params }: JoinParams & { pushState(state: BotStatus): void }): Promise<void> {
     const { url, name } = params;
+    const displayName = name || 'ScreenApp Notetaker';
     this._logger.info('Launching browser for Zoom...', { userId: params.userId });
 
     this.page = await createBrowserContext(url, this._correlationId, 'zoom');
@@ -98,7 +101,7 @@ export class ZoomBot extends BotBase {
     try {
       await this.page.goto(url, { waitUntil: 'domcontentloaded' });
       client = await this.openWebClient(url);
-      await this.submitPrejoin(client, name || 'ScreenApp Notetaker', params.passcode, !!params.thumbnailId);
+      await this.submitPrejoin(client, displayName, params.passcode, !!params.thumbnailId);
       await this.waitForAdmission(client);
       await this.muteMicrophone(client);
       if (params.thumbnailId) await configureBotCameraControls(client, 'zoom', this._logger, pressControl);
@@ -118,7 +121,7 @@ export class ZoomBot extends BotBase {
     pushState('joined');
     this._logger.info('Begin recording...');
     try {
-      await this.recordMeetingPage({ ...params });
+      await this.recordMeetingPage(params, client, displayName);
     } finally {
       await stopDismissingNotices?.();
     }
@@ -348,7 +351,7 @@ export class ZoomBot extends BotBase {
     this._logger.info('Zoom microphone muted by keyboard');
   }
 
-  private async recordMeetingPage(params: JoinParams): Promise<void> {
+  private async recordMeetingPage(params: JoinParams, client: Page | Frame, displayName: string): Promise<void> {
     const { teamId, userId, eventId, botId, uploader } = params;
     const duration = config.maxRecordingDuration * 60 * 1000;
 
@@ -377,7 +380,11 @@ export class ZoomBot extends BotBase {
       this.slightlySecretId.toString(),
       this._logger
     );
-    await recordingTask.runAsync(null);
+    const captureStartedAt = await recordingTask.runAsync(null);
+    const finishTimeline = captureStartedAt !== undefined && uploader.setParticipantTimeline
+      ? trackParticipants(this.page, displayName, captureStartedAt, this._logger, 'Zoom',
+        () => openZoomParticipantReader(client), { requireSpeech: true })
+      : undefined;
   
     this._logger.info('Waiting for recording duration:', config.maxRecordingDuration, 'minutes...');
     waitingPromise.promise.then(async () => {
@@ -387,5 +394,9 @@ export class ZoomBot extends BotBase {
       this._logger.info('Recording stopped; finalizing upload next...', { botId, eventId, userId, teamId });
     });
     await waitingPromise.promise;
+    if (finishTimeline && captureStartedAt !== undefined) {
+      const elapsed = chores.recordingEndedAt === undefined ? undefined : (chores.recordingEndedAt - captureStartedAt) / 1000;
+      saveParticipantTimeline(uploader, finishTimeline(elapsed), this._logger, 'Zoom');
+    }
   }
 }

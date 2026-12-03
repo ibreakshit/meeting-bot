@@ -4,7 +4,7 @@ import config from '../config';
 import { Logger } from 'winston';
 import { getRecordingMimeTypesForExtension } from '../lib/recording';
 
-export class RecordingTask extends Task<null, void> {
+export class RecordingTask extends Task<null, number | undefined> {
   private userId: string;
   private teamId: string;
   private page: Page;
@@ -29,11 +29,11 @@ export class RecordingTask extends Task<null, void> {
     this.slightlySecretId = slightlySecretId;
   }
 
-  protected async execute(): Promise<void> {
+  protected async execute(): Promise<number | undefined> {
     const { mimeTypes } = getRecordingMimeTypesForExtension(config.uploaderFileExtension);
     const loneParticipantExitDelayMs = config.loneParticipantExitDelaySeconds * 1000;
 
-    await this.page.evaluate(
+    return this.page.evaluate(
       async ({ teamId, duration, inactivityLimit, loneParticipantExitDelayMs, userId, slightlySecretId, activateInactivityDetectionAfter, activateInactivityDetectionAfterMinutes, mimeTypes }:
         { teamId: string, duration: number, inactivityLimit: number, loneParticipantExitDelayMs: number, userId: string, slightlySecretId: string, activateInactivityDetectionAfter: string, activateInactivityDetectionAfterMinutes: number, mimeTypes: string[] }) => {
         let timeoutId: NodeJS.Timeout;
@@ -111,12 +111,14 @@ export class RecordingTask extends Task<null, void> {
           const chunkDuration = 2000;
           mediaRecorder.start(chunkDuration);
           const recordingStartedAt = Date.now();
+          const captureStartedAt = performance.timeOrigin + performance.now();
           const initialAloneGraceMs = activateInactivityDetectionAfterMinutes * 60 * 1000;
 
           const stopTheRecording = async () => {
             if (isStoppingRecording) return;
             isStoppingRecording = true;
             console.log('-------- TRIGGER stop the recording');
+            const captureEndedAt = performance.timeOrigin + performance.now();
             const recordedDurationSeconds = Math.max(1, Math.round((Date.now() - recordingStartedAt) / 1000));
 
             try {
@@ -143,7 +145,7 @@ export class RecordingTask extends Task<null, void> {
               }
 
               // Begin browser cleanup
-              (window as any).screenAppMeetEnd(slightlySecretId, recordedDurationSeconds);
+              (window as any).screenAppMeetEnd(slightlySecretId, recordedDurationSeconds, captureEndedAt);
             }
           };
 
@@ -303,10 +305,11 @@ export class RecordingTask extends Task<null, void> {
           timeoutId = setTimeout(async () => {
             stopTheRecording();
           }, duration);
+          return captureStartedAt;
         }
 
         // Start the recording
-        await startRecording();
+        return startRecording();
       },
       { 
         teamId: this.teamId,
