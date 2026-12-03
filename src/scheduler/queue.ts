@@ -52,6 +52,11 @@ local function nonblocking(record, scheduledStart)
     or (scheduledStart ~= nil and type(record.outcome) == 'table' and record.outcome.status == 'failed'
       and type(record.scheduledStart) == 'number' and record.scheduledStart ~= scheduledStart)
 end
+local function callActive(record)
+  if record.state ~= 'queued' and record.state ~= 'picked_up' and record.state ~= 'unknown' then return false end
+  -- Progress callbacks can precede a worker retry or a final result.
+  return not record.outcome or record.outcome.status == 'unknown'
+end
 local function saveRecord(record)
   redis.call('HSET', KEYS[2], record.botId, cjson.encode(record))
 end
@@ -102,11 +107,26 @@ if replaces ~= '' then
     if redis.call('HGET', KEYS[3], member) ~= replaces then return false end
   end
 end
+-- Immediate jobs share the room and occurrence with active jobs, but never
+-- claim calendar instance indexes. Those indexes preserve scheduled history.
+local immediate = candidate.source == 'join-now'
+local dispatches = redis.call('HVALS', KEYS[2])
+local members = {}
+for _, member in ipairs(candidate.memberInstanceKeys) do members[member] = true end
+for _, raw in ipairs(dispatches) do
+  local owner = cjson.decode(raw)
+  if owner.botId ~= replaces and (immediate or owner.source == 'join-now') and callActive(owner) then
+    if (candidate.roomId and owner.roomId == candidate.roomId) or owner.payload.url == candidate.payload.url then return raw end
+    for _, member in ipairs(owner.memberInstanceKeys) do
+      if members[member] then return raw end
+    end
+  end
+end
 local blocker = nil
 -- A manual invitation must share any queued or unconfirmed execution in the same room.
 -- The same check also prevents a later calendar tick from starting a second bot.
 if candidate.roomId then
-  for _, raw in ipairs(redis.call('HVALS', KEYS[2])) do
+  for _, raw in ipairs(dispatches) do
     local owner = cjson.decode(raw)
     if owner.botId ~= replaces and owner.roomId == candidate.roomId and (not owner.outcome or owner.outcome.status == 'unknown')
       and (owner.state == 'queued' or owner.state == 'picked_up' or owner.state == 'unknown')
@@ -119,7 +139,7 @@ end
 local owners = {}
 for _, member in ipairs(candidate.memberInstanceKeys) do
   local ownerId = redis.call('HGET', KEYS[3], member)
-  if ownerId then
+  if ownerId and not immediate then
     local owner = loadRecord(ownerId)
     if not owner then return redis.error_reply('Instance index has no dispatch record') end
     if candidate.source == 'manual' and owner.roomId and owner.roomId ~= candidate.roomId then
@@ -177,7 +197,9 @@ if previous then
   visibleHistory(previous.botId, ARGV[4])
 end
 redis.call('HSET', KEYS[2], candidate.botId, encoded)
-for _, member in ipairs(candidate.memberInstanceKeys) do redis.call('HSET', KEYS[3], member, candidate.botId) end
+if not immediate then
+  for _, member in ipairs(candidate.memberInstanceKeys) do redis.call('HSET', KEYS[3], member, candidate.botId) end
+end
 redis.call('RPUSH', KEYS[8], candidate.serializedPayload)
 return encoded
 `;
@@ -188,7 +210,7 @@ if not record then return false end
 if nonblocking(record) then return cjson.encode(record) end
 if record.state ~= 'queued' or record.outcome then return false end
 for _, member in ipairs(record.memberInstanceKeys) do
-  if redis.call('HGET', KEYS[3], member) ~= record.botId then return false end
+  if record.source ~= 'join-now' and redis.call('HGET', KEYS[3], member) ~= record.botId then return false end
 end
 record.state = 'removed'
 record.removedBeforePickup = true
@@ -202,7 +224,7 @@ return encoded
 
 const ATTACH_SCRIPT = SCRIPT_COMMON + `
 local record = loadRecord(ARGV[2])
-if not record or record.deleting or nonblocking(record) then return false end
+if not record or record.deleting or record.source == 'join-now' or nonblocking(record) then return false end
 local members = cjson.decode(ARGV[3])
 local membership = {}
 local additions = {}
@@ -690,7 +712,7 @@ export class RedisLedger {
   }
 
   private validateDispatch(record: DispatchRecord): void {
-    if (record.source !== undefined && record.source !== 'manual') throw new Error('Invalid dispatch source');
+    if (record.source !== undefined && record.source !== 'manual' && record.source !== 'join-now') throw new Error('Invalid dispatch source');
     if (!nonempty(record.botId) || !Array.isArray(record.memberInstanceKeys) || !record.memberInstanceKeys.length || !record.memberInstanceKeys.every(nonempty) || ![record.pushedAt, record.scheduledStart, record.scheduledEnd].every(Number.isFinite) || record.scheduledEnd <= record.scheduledStart) throw new Error('Invalid dispatch identity or schedule');
     let parsed: unknown;
     try { parsed = JSON.parse(record.serializedPayload); } catch { throw new Error('Invalid serialized job payload'); }

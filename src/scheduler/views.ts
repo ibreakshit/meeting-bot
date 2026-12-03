@@ -1,3 +1,5 @@
+import { joinNowMember } from './group';
+import { parseJoinLink } from './links';
 import { deleteMeetingUI } from './meetingDeletionView';
 import type { RecordingProgress } from './processing';
 import { historyRefreshScript } from './historyRefresh';
@@ -118,6 +120,7 @@ small { font-size:13px }
 button,.button { display:inline-block; font:inherit; font-size:13px; line-height:1.4; font-weight:600; border:1px solid var(--line); border-radius:6px; padding:11px 17px; background:var(--surface); color:var(--text); cursor:pointer; text-decoration:none; white-space:nowrap; min-height:42px }
 button:hover,.button:hover { border-color:var(--accent); color:var(--accent) }
 button:disabled { opacity:.5; cursor:default }
+.join-now { border-color:var(--accent) }
 button.primary,.button.primary { background:#315de1; color:#fff; border-color:#315de1 }
 button.primary:hover,.button.primary:hover { background:#244dc7 }
 .banner { padding:14px 18px; margin:0 0 20px; background:var(--warning); border-radius:7px; overflow-wrap:anywhere; font-size:14px }
@@ -195,7 +198,7 @@ input[type=checkbox] { width:18px; height:18px; flex-shrink:0; accent-color:#315
   .schedule-layout { grid-template-columns:minmax(0,1fr) 255px; gap:24px }
   .worker-panel { padding-left:24px }
   .meeting-heading { flex-wrap:wrap; gap:2px }
-  .meeting-heading .actions { margin:0 0 12px }
+  .meeting-heading .actions { margin:0 0 12px; max-width:100% }
   .settings-grid { gap:28px }
 }
 @media(max-width:1000px) {
@@ -259,7 +262,7 @@ input[type=checkbox] { width:18px; height:18px; flex-shrink:0; accent-color:#315
   .meeting-time small { font-size:11px }
   .meeting-heading h2 { font-size:18px }
   .meeting-heading .actions { gap:6px; margin:2px 0 10px }
-  .meeting-heading .actions button { padding:9px 13px; font-size:12px }
+  .meeting-heading .actions button { padding:9px; font-size:12px }
   .meeting-meta { gap:6px; margin-bottom:10px }
   .meeting-meta .badge { font-size:11px; padding:3px 8px }
   .meeting-reason { font-size:13px }
@@ -316,6 +319,30 @@ let inviteComplete = false;
 let inviteRequestId;
 let scheduleRefresh;
 let scheduleRequests = 0;
+let scheduleRevision = 0;
+if (${refresh}) {
+  const syncJoinButtons = async () => {
+    const revision = scheduleRevision;
+    try {
+      if (scheduleRequests || document.hidden || !document.querySelector('[data-join-now]')) return;
+      const response = await fetch(${JSON.stringify(`${basePath}/join-now/status`)}, { signal: AbortSignal.timeout(5000) });
+      if (!response.ok) return;
+      const states = await response.json();
+      if (scheduleRequests || revision !== scheduleRevision) return;
+      for (const button of document.querySelectorAll('[data-join-now]')) {
+        const status = states[button.dataset.joinNow];
+        button.disabled = !status || status.disabled;
+        button.textContent = status?.label || 'Meeting unavailable';
+        button.title = status?.description || '';
+      }
+    } catch {
+      // Keep the last known state while the dashboard is unreachable.
+    } finally {
+      setTimeout(syncJoinButtons, 3000);
+    }
+  };
+  setTimeout(syncJoinButtons, 3000);
+}
 const resumeRefresh = () => {
   clearTimeout(scheduleRefresh);
   if (${refresh} && !inviteDialog.open && !invitePending && !scheduleRequests) scheduleRefresh = setTimeout(() => {
@@ -413,9 +440,10 @@ document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-url]');
   if (!button) return;
   const row = button.closest('.meeting-row');
-  const controls = row ? [...row.querySelectorAll('button[data-url]')] : [button];
+  const controls = row ? [...row.querySelectorAll('button[data-url]:enabled')] : [button];
   if (row) {
     scheduleRequests++;
+    scheduleRevision++;
     clearTimeout(scheduleRefresh);
   }
   controls.forEach(control => { control.disabled = true; });
@@ -434,9 +462,9 @@ document.addEventListener('click', async event => {
       updated.querySelector('.meeting-evidence').open = row.querySelector('.meeting-evidence').open;
       localizeTimes(updated);
       row.replaceWith(updated);
-      const buttons = [...updated.querySelectorAll('button[data-url]')];
+      const buttons = [...updated.querySelectorAll('button[data-url]:enabled')];
       if (document.activeElement === document.body) {
-        const nextControl = buttons.find(control => control.dataset.body === button.dataset.body) || buttons[0] || updated.querySelector('summary');
+        const nextControl = buttons.find(control => control.dataset.url === button.dataset.url && control.dataset.body === button.dataset.body) || buttons[0] || updated.querySelector('summary');
         nextControl.focus({ preventScroll: true });
       }
       document.getElementById('feedback').textContent = '';
@@ -536,7 +564,26 @@ const meetingReasons: Record<string, string> = {
   'superseded snapshot': 'A newer calendar update is available.',
 };
 
-export function renderScheduleRow(group: MeetingGroup, records: DispatchRecord[], config: SchedulerConfig): string {
+export function joinNowStatus(group: MeetingGroup, dispatches: DispatchRecord[]) {
+  const link = joinNowMember(group)?.link;
+  if (!link) return undefined;
+  for (const dispatch of dispatches) {
+    if (!['queued', 'picked_up', 'unknown'].includes(dispatch.state) ||
+      (dispatch.outcome && dispatch.outcome.status !== 'unknown')) continue;
+    const statuses = dispatch.attempts?.at(-1)?.status || [];
+    const sameOccurrence = dispatch.memberInstanceKeys.some(key => group.memberKeys.includes(key));
+    if (!sameOccurrence && (dispatch.roomId || parseJoinLink(dispatch.payload.url)?.roomId) !== link.roomId) continue;
+    if (dispatch.state === 'queued') return { disabled: true, label: 'Queued', description: 'Waiting for an available worker' };
+    if (dispatch.state === 'unknown') return { disabled: true, label: 'Status unknown', description: 'The worker has not confirmed the bot stopped' };
+    if (statuses.includes('finished')) return { disabled: true, label: 'Finishing…', description: 'Waiting for the worker to confirm completion' };
+    return statuses.includes('joined')
+      ? { disabled: true, label: 'Bot in call', description: 'The bot is already in this meeting' }
+      : { disabled: true, label: 'Joining…', description: 'The bot is joining or recording this meeting' };
+  }
+  return { disabled: false, label: 'Join Now', description: 'Send the bot to this meeting now' };
+}
+
+export function renderScheduleRow(group: MeetingGroup, records: DispatchRecord[], config: SchedulerConfig, dispatches = records): string {
   const basePath = config.basePath || '';
   const provider = (group.primary?.link || group.members.find(member => member.link)?.link)?.provider;
   const platform = provider === 'google' ? 'Google Meet' : provider === 'microsoft' ? 'Microsoft Teams' : provider === 'zoom' ? 'Zoom' : 'No supported platform';
@@ -544,11 +591,14 @@ export function renderScheduleRow(group: MeetingGroup, records: DispatchRecord[]
   const calendars = [...new Set(group.members.map(member => member.calendarSummary))];
   const overrideUrl = `${basePath}/groups/${encodeURIComponent(group.id)}/override`;
   const ended = group.end > 0 && group.end <= Date.now();
-  const pickedUp = records.some(dispatch => dispatch.state === 'picked_up' || dispatch.state === 'completed' || dispatch.firstObservedAt !== undefined);
+  const pickedUp = records.some(dispatch => dispatch.source !== 'join-now' && (dispatch.state === 'picked_up' || dispatch.state === 'completed' || dispatch.firstObservedAt !== undefined));
   const canOverride = !ended && !pickedUp;
-  const actions = canOverride
-    ? `<div class="actions" role="group" aria-label="Actions for ${escape(title)}">${group.join ? control('Skip', overrideUrl, { mode: 'skip' }) : control('Schedule Bot', overrideUrl, { mode: 'join' }, true)}${control('Reset', overrideUrl, { mode: 'automatic' })}</div>`
+  const status = joinNowStatus(group, dispatches);
+  const immediate = status ? `<button class="join-now" data-join-now="${escape(group.id)}" data-url="${escape(`${basePath}/groups/${encodeURIComponent(group.id)}/join-now`)}" title="${escape(status.description)}"${status.disabled ? ' disabled' : ''}>${escape(status.label)}</button>` : '';
+  const schedule = canOverride
+    ? (group.join ? control('Skip', overrideUrl, { mode: 'skip' }) : control('Schedule Bot', overrideUrl, { mode: 'join' }, true)) + control('Reset', overrideUrl, { mode: 'automatic' })
     : '';
+  const actions = immediate || schedule ? `<div class="actions" role="group" aria-label="Actions for ${escape(title)}">${immediate}${schedule}</div>` : '';
   return `<article class="meeting-row"><div class="meeting-time"><strong>${agendaTime(group.start, 'time')}</strong><small>${agendaTime(group.start, 'day')}</small><small>${Math.max(0, Math.round((group.end - group.start) / 60000))} min</small></div><div class="meeting-main"><div class="meeting-heading"><div><h2>${escape(title)}</h2><div class="meeting-meta"><span class="badge provider-${escape(provider || 'unknown')}">${icon(provider === 'google' ? 'googlemeet' : provider === 'microsoft' ? 'microsoftteams' : provider === 'zoom' ? 'zoom' : 'video')}${platform}</span>${calendars.map(calendar => `<span class="badge calendar-label">${escape(calendar)}</span>`).join('')}</div></div>${actions}</div><div class="meeting-decision"><span class="badge ${group.join ? 'good' : 'skip'}">${group.join ? 'Will join' : 'Will skip'}</span></div><p class="meeting-reason">${escape(meetingReasons[group.reason] || group.reason)}</p>${records.map(dispatch => dispatchDetails(dispatch, config)).join('')}<details class="meeting-evidence"><summary>Meeting details</summary><p class="muted">${when(group.start)} - ${when(group.end)}</p><div class="detail">${group.members.map(member => `<span>${escape(member.calendarSummary)} · ${escape(member.sourceStatus)}</span>`).join('')}</div>${records.length === 0 ? '<p class="muted">Pending schedule</p>' : ''}${canOverride ? '<p class="notice">Schedule Bot follows the meeting schedule and eligibility checks. Changes cannot recall or replace a claimed execution.</p>' : ''}</details></div></article>`;
 }
 
@@ -567,7 +617,7 @@ export function renderSchedule(state: SchedulerState, view: RuntimeView, dispatc
   const rows = [...view.groups].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)).map(group => {
     const records = dispatches.filter(dispatch => dispatch.memberInstanceKeys.some(key => group.memberKeys.includes(key)));
     records.forEach(dispatch => visible.add(dispatch.botId));
-    return renderScheduleRow(group, records, config);
+    return renderScheduleRow(group, records, config, dispatches);
   }).join('');
   const manual = dispatches.filter(dispatch => dispatch.source === 'manual' && !visible.has(dispatch.botId) && ['queued', 'picked_up', 'unknown'].includes(dispatch.state)).sort((a, b) => b.pushedAt - a.pushedAt).map(dispatch => `<article class="card"><h2>${escape(manualTitle(dispatch))}</h2><p class="muted">Invited ${when(dispatch.pushedAt)}</p>${dispatchDetails(dispatch, config)}</article>`).join('');
   const retained = dispatches.filter(dispatch => dispatch.source !== 'manual' && !visible.has(dispatch.botId) && ['picked_up', 'unknown', 'queued'].includes(dispatch.state)).map(dispatch => `<article class="card"><h2>Retained execution</h2><p class="muted">The calendar event is no longer in this schedule.</p><p>${when(dispatch.scheduledStart)} - ${when(dispatch.scheduledEnd)}</p>${dispatchDetails(dispatch, config)}</article>`).join('');

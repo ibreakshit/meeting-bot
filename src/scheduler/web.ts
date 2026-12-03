@@ -7,7 +7,7 @@ import express, { ErrorRequestHandler, Request, RequestHandler, Response } from 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { createRecordingDownloadHandler, RecordingStorageClient } from './download';
-import { renderAccounts, renderBotSettings, renderHistory, renderHistoryRows, renderSchedule, renderScheduleRow } from './views';
+import { renderAccounts, renderBotSettings, renderHistory, renderHistoryRows, renderSchedule, renderScheduleRow, joinNowStatus } from './views';
 import { getBotSettings, isValidBotName } from './settings';
 import { BotThumbnailStore, InvalidBotThumbnailError, validThumbnailId } from './thumbnails';
 import { InvalidManualInviteError, ManualInvitation } from './runtime';
@@ -25,7 +25,7 @@ export interface SchedulerWebDependencies {
   ledger: { listDispatches(): Promise<DispatchRecord[]>; history(): Promise<DispatchRecord[]>; diagnostics?(): Promise<Array<{ kind: string }>>; addAttempt(report: StatusReport): Promise<unknown>; addLog(report: BotLogReport): Promise<unknown>; addRecording(payload: RecordingPayload): Promise<unknown> };
   google: { authorizationUrl(flow: 'login' | 'connect', redirectUri: string, state: string): string; completeOAuth(code: string, redirectUri: string): Promise<OAuthIdentity>; listCalendars(account: Account): Promise<CalendarListEntry[]>; revokeAccount(account: Account): Promise<void> };
   crypto: CookieCrypto;
-  runtime: { view(): RuntimeView; tick(): Promise<void>; invite(request: ManualInvitation): Promise<DispatchRecord> };
+  runtime: { view(): RuntimeView; tick(): Promise<void>; invite(request: ManualInvitation): Promise<DispatchRecord>; joinNow(id: string): Promise<boolean> };
   transcriptQueue?: Pick<TranscriptQueue, 'get'>;
   transcriptStorage?: Pick<TranscriptStorage, 'readArtifact'>;
   s3?: RecordingStorageClient;
@@ -236,15 +236,28 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
   dashboard.get('/recordings/:botId/download', guard, createRecordingDownloadHandler({ config, s3: deps.s3, getRecording }));
   dashboard.get('/recordings/:botId/video', guard, createRecordingDownloadHandler({ config, s3: deps.s3, disposition: 'inline', getRecording }));
   dashboard.post('/auth/logout', guard, postGuard, (req, res) => { const base = origin(req); if (!base) return res.status(400).send('Unknown dashboard origin'); clearCookie(res, sessionCookieName, base); res.json({ success: true }); });
+  const groupRow = async (id: string) => {
+    const group = runtime.view().groups.find(item => item.id === id);
+    if (!group) return undefined;
+    const dispatches = await ledger.listDispatches();
+    const records = dispatches.filter(dispatch => dispatch.memberInstanceKeys.some(key => group.memberKeys.includes(key)));
+    return renderScheduleRow(group, records, config, dispatches);
+  };
+  dashboard.get('/join-now/status', guard, asyncRoute(async (_req, res) => {
+    const dispatches = await ledger.listDispatches();
+    return res.json(Object.fromEntries(runtime.view().groups.map(group => [group.id, joinNowStatus(group, dispatches)])));
+  }));
+  dashboard.post('/groups/:id/join-now', guard, postGuard, asyncRoute(async (req, res) => {
+    if (!await runtime.joinNow(req.params.id)) return res.status(404).json({ error: 'Meeting or join link unavailable' });
+    return res.json({ success: true, meetingRow: await groupRow(req.params.id) });
+  }));
   dashboard.post('/groups/:id/override', guard, postGuard, express.json({ limit: '16kb' }), asyncRoute(async (req, res) => {
     if (!['join', 'skip', 'automatic'].includes(req.body?.mode)) return res.status(400).json({ error: 'Invalid override' });
     const group = runtime.view().groups.find(group => group.id === req.params.id);
     if (!group) return res.status(404).json({ error: 'Meeting no longer available' });
     await store.update(state => { const revision = ++state.overrideRevision; for (const key of group.memberKeys) state.overrides[key] = { mode: req.body.mode, revision }; });
     await runtime.tick();
-    const updated = runtime.view().groups.find(item => item.id === group.id);
-    const records = updated ? (await ledger.listDispatches()).filter(dispatch => dispatch.memberInstanceKeys.some(key => updated.memberKeys.includes(key))) : [];
-    res.json({ success: true, meetingRow: updated && renderScheduleRow(updated, records, config) });
+    res.json({ success: true, meetingRow: await groupRow(group.id) });
   }));
   dashboard.post('/calendars/watch', guard, postGuard, express.json({ limit: '16kb' }), asyncRoute(async (req, res) => {
     if (!text(req.body?.accountId) || !text(req.body?.calendarId) || typeof req.body.watched !== 'boolean') return res.status(400).json({ error: 'Invalid calendar selection' });

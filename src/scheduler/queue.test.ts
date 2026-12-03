@@ -204,7 +204,7 @@ test('manual URL form endpoint persists queued work across restart, settings cha
   const google = { authorizationUrl: () => '', completeOAuth: async () => { throw Error('unused fixture'); }, listCalendars: async () => [], revokeAccount: async () => undefined, pollCalendar: async () => [] };
   const makeRuntime = (state: SchedulerStore) => new SchedulerRuntime(settings, state, ledger, google, { now: () => now, probe: async worker => ({ id: worker.id, reachable: true, busy: true, observedAt: now }) });
   let runtime = makeRuntime(store); await runtime.start({ timers: false });
-  const app = createSchedulerApp({ config: settings, store, ledger, google, crypto, runtime: { view: () => runtime.view(), tick: () => runtime.tick(), invite: request => runtime.invite(request) } });
+  const app = createSchedulerApp({ config: settings, store, ledger, google, crypto, runtime: { view: () => runtime.view(), tick: () => runtime.tick(), invite: request => runtime.invite(request), joinNow: id => runtime.joinNow(id) } });
   const server = app.listen(0, '127.0.0.1'); await new Promise<void>(resolve => server.once('listening', resolve));
   t.after(async () => { await runtime.stop(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(directory, { recursive: true, force: true }); });
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`; settings.baseUrls = [origin];
@@ -677,4 +677,27 @@ test('calendar sync filters the deleted occurrence while preserving the next rec
   assert.deepEqual(await ledger.history(), []);
   assert.deepEqual(await ledger.listDispatches(), []);
   assert.equal((await ledger.pendingPayloads()).size, 0);
+});
+
+test('immediate and scheduled jobs share the active claim without replacing calendar history', async () => {
+  const scheduled = record();
+  const immediate = (): DispatchRecord => ({ ...record(randomUUID(), scheduled.memberInstanceKeys), source: 'join-now' });
+  const results = await Promise.all([ledger.enqueue(immediate()), ledger.enqueue(immediate()), ledger.enqueue(scheduled)]);
+  const first = results[0];
+  assert.ok(first);
+  assert.equal(new Set(results.map(result => result?.botId)).size, 1);
+  assert.equal((await ledger.pendingPayloads()).size, 1);
+  await client.lMove(config.queueName, config.workers[0].processingQueue, 'LEFT', 'RIGHT');
+  await ledger.addAttempt({ botId: first.botId, provider: 'google', status: ['processing', 'joined', 'finished'] });
+  assert.equal((await ledger.enqueue(scheduled))?.botId, first.botId, 'progress reports cannot release a job that may retry');
+  await pushResult(completion(first.botId));
+  await ledger.ingestResults();
+  const later = await ledger.enqueue(scheduled);
+  assert.equal(later?.botId, scheduled.botId);
+  assert.equal((await ledger.enqueue(immediate()))?.botId, scheduled.botId);
+  await client.lMove(config.queueName, config.workers[0].processingQueue, 'LEFT', 'RIGHT');
+  await pushResult(completion(scheduled.botId));
+  await ledger.ingestResults();
+  assert.notEqual((await ledger.enqueue(immediate()))?.botId, scheduled.botId);
+  assert.equal((await ledger.enqueue(scheduled))?.botId, scheduled.botId);
 });
