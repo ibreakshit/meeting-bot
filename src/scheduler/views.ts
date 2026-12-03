@@ -495,6 +495,7 @@ function manualTitle(dispatch: DispatchRecord): string {
   return `Manual ${provider === 'google' ? 'Google Meet' : provider === 'microsoft' ? 'Microsoft Teams' : provider === 'zoom' ? 'Zoom' : 'meeting'} invitation`;
 }
 function dispatchDetails(dispatch: DispatchRecord, config?: SchedulerConfig, meetingView = false): string {
+  if (dispatch.deleting) return `<p class="notice">Deletion incomplete. <a href="${escape(config?.basePath || '')}/history">Retry in History</a>.</p>`;
   const state = dispatch.outcome?.conflict ? 'Conflicting results - unknown' : dispatch.outcome?.status === 'completed' ? 'Recording uploaded' : dispatch.outcome?.status === 'failed' ? 'Permanent failure' : dispatch.state === 'picked_up' ? 'Picked up' : dispatch.state === 'removed' && /ended|expired|missed/.test(dispatch.reason || '') ? 'Missed before pickup' : dispatch.state;
   const latestObservation = dispatch.firstObservedAt !== undefined ? `Pickup first observed ${when(dispatch.firstObservedAt)}` : 'No worker pickup observation';
   const possibleLatePickup = dispatch.firstObservedAt !== undefined && dispatch.firstObservedAt >= dispatch.scheduledEnd;
