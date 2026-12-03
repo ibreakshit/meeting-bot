@@ -151,7 +151,7 @@ test('Meet capture records tab audio while element restriction is pending', { ti
   try {
     const page = await browser.newPage();
     await page.setContent('<main><div data-participant-id="host" data-tile-media-id="host">Stage</div></main>');
-    await page.evaluate(() => {
+    const tone = await page.evaluateHandle(() => {
       const canvas = document.createElement('canvas');
       const audioContext = new AudioContext();
       const sink = audioContext.createMediaStreamDestination();
@@ -172,9 +172,10 @@ test('Meet capture records tab audio while element restriction is pending', { ti
         RestrictionTarget: { fromElement: async (element: Element) => element },
         MediaStreamTrackProcessor: class {},
       });
+      return { audioContext, oscillator };
     });
     const capture = await page.evaluateHandle(startMeetCapture);
-    const pendingRecording = await capture.evaluate(async result => {
+    const pendingRecording = await capture.evaluate(async (result, { audioContext, oscillator }) => {
       if (!result) throw new Error('No capture stream');
       const original = await navigator.mediaDevices.getDisplayMedia();
       const audio = result.stream.getAudioTracks()[0];
@@ -185,12 +186,14 @@ test('Meet capture records tab audio while element restriction is pending', { ti
       const stopped = new Promise<void>(resolve => { recorder.onstop = () => resolve(); });
       recorder.start();
       result.primeVideo?.();
-      await new Promise(resolve => setTimeout(resolve, 350));
+      const toneEnded = new Promise<void>(resolve => oscillator.addEventListener('ended', () => resolve(), { once: true }));
+      oscillator.stop(audioContext.currentTime + 0.35);
+      await toneEnded;
       recorder.stop();
       await stopped;
       result.stop();
       return { restrictionPending: document.body.dataset.restricting === 'true', originalAudioActive: active, bytes };
-    });
+    }, tone);
     assert.ok(pendingRecording.restrictionPending && pendingRecording.originalAudioActive);
     assert.ok(pendingRecording.bytes > 1000, 'MediaRecorder must write the tab audio before restriction resolves');
   } finally {

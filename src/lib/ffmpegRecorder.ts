@@ -19,7 +19,7 @@ export class FFmpegRecorder {
     this.exitCallback = callback;
   }
 
-  async start(): Promise<void> {
+  async start(): Promise<number> {
     return new Promise((resolve, reject) => {
       try {
         const isWebmOutput = this.outputPath.toLowerCase().endsWith('.webm');
@@ -103,6 +103,7 @@ export class FFmpegRecorder {
           HOME: process.env.HOME
         });
 
+        const captureStartedAt = Date.now();
         this.ffmpegProcess = spawn('ffmpeg', ffmpegArgs, {
           stdio: ['pipe', 'pipe', 'pipe'],  // Enable stdin to send 'q' quit signal
           env: ffmpegEnv
@@ -188,7 +189,7 @@ export class FFmpegRecorder {
           if (this.ffmpegProcess && !this.ffmpegProcess.killed && this.ffmpegProcess.exitCode === null) {
             this.logger.info('ffmpeg recording started successfully');
             settled = true;
-            resolve();
+            resolve(captureStartedAt);
           } else {
             this.logger.error('ffmpeg failed to start or already exited');
             settled = true;

@@ -15,6 +15,8 @@ import createBrowserContext, { closeBotBrowser } from '../lib/chromium';
 import { browserLogCaptureCallback } from '../util/logger';
 import { MICROSOFT_REQUEST_DENIED } from '../constants';
 import { FFmpegRecorder } from '../lib/ffmpegRecorder';
+import { trackParticipants, saveParticipantTimeline } from './participantTimeline';
+import { openTeamsParticipantReader } from './teamsParticipants';
 import * as path from 'path';
 import * as fs from 'fs';
 import { exec } from 'child_process';
@@ -89,6 +91,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
   }
 
   private async joinMeeting({ url, name, bearerToken, thumbnailId, teamId, userId, eventId, botId, pushState, uploader }: JoinParams & { pushState(state: BotStatus): void }): Promise<void> {
+    const displayName = name || 'ScreenApp Notetaker';
     const pressDevice = (target: Locator) => this.pressDeviceControl(target);
     const nameField = (page: Page) => visibleControl(page,
       page.getByRole('textbox', { name: /^(Your name|Enter your name|이름|이름 입력|이름을 입력하세요)[.!]?$/i })
@@ -158,7 +161,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
 
       if (!(await leaveButton(this.page).isVisible()) && !(await lobbyIndicator(this.page).isVisible())) {
         const target = nameField(this.page);
-        if (await target.isVisible() && !(await typeControl(target, name || 'ScreenApp Notetaker'))) {
+        if (await target.isVisible() && !(await typeControl(target, displayName))) {
           throw new Error('Teams moved focus away from the guest name field');
         }
 
@@ -233,7 +236,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
 
     // Recording the meeting page with ffmpeg
     this._logger.info('Begin recording with ffmpeg...');
-    await this.recordMeetingPageWithFFmpeg({ teamId, userId, eventId, botId, uploader });
+    await this.recordMeetingPageWithFFmpeg({ teamId, userId, eventId, botId, uploader, name: displayName });
 
     pushState('finished');
   }
@@ -273,8 +276,8 @@ export class MicrosoftTeamsBot extends MeetBotBase {
   }
 
   private async recordMeetingPageWithFFmpeg(
-    { teamId, userId, eventId, botId, uploader }:
-    { teamId: string, userId: string, eventId?: string, botId?: string, uploader: IUploader }
+    { teamId, userId, eventId, botId, uploader, name }:
+    { teamId: string, userId: string, eventId?: string, botId?: string, uploader: IUploader, name: string }
   ): Promise<void> {
     // Use config max recording duration (3 hours default) - only for safety
     const duration = config.maxRecordingDuration * 60 * 1000;
@@ -327,13 +330,19 @@ export class MicrosoftTeamsBot extends MeetBotBase {
     let ffmpegFailed = false;
     let ffmpegError: Error | null = null;
     let recordingStartedAt: number | undefined;
+    let participantClockStart: number | undefined;
+    let finishTimeline: ReturnType<typeof trackParticipants> | undefined;
     // Hoisted out of the try block so the matching finally can set it to signal
     // the silence detector (declared inside the try) to stop on its next tick.
     let meetingEnded = false;
 
     try {
-      await recorder.start();
+      participantClockStart = await recorder.start();
       recordingStartedAt = Date.now();
+      if (uploader.setParticipantTimeline) {
+        finishTimeline = trackParticipants(this.page, name, participantClockStart, this._logger, 'Teams',
+          () => openTeamsParticipantReader(this.page), { requireSpeech: true });
+      }
       const startedAt = recordingStartedAt;
       this._logger.info('FFmpeg recording started successfully');
 
@@ -712,6 +721,10 @@ export class MicrosoftTeamsBot extends MeetBotBase {
       // detector keeps polling parec every 5s for minutes after the recording is done
       // (until silence threshold eventually fires or pod exits).
       meetingEnded = true;
+      if (finishTimeline && participantClockStart !== undefined) {
+        const elapsed = (Date.now() - participantClockStart) / 1000;
+        saveParticipantTimeline(uploader, finishTimeline(elapsed), this._logger, 'Teams');
+      }
 
       // Always stop ffmpeg
       this._logger.info('Stopping ffmpeg recording...');

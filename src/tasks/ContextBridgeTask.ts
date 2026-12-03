@@ -11,6 +11,7 @@ export class ContextBridgeTask extends Task<null, void> {
   private uploader: IUploader;
   private slightlySecretId: string;
   private waitingPromise: WaitPromise;
+  recordingEndedAt?: number;
 
   constructor(
     page: Page,
@@ -44,8 +45,9 @@ export class ContextBridgeTask extends Task<null, void> {
       await this.uploader.saveDataToTempFile(buffer);
     });
 
-    await this.page.exposeFunction('screenAppMeetEnd', (slightlySecretId: string, recordedDurationSeconds?: number) => {
+    await this.page.exposeFunction('screenAppMeetEnd', (slightlySecretId: string, recordedDurationSeconds?: number, captureEndedAt?: number) => {
       if (slightlySecretId !== this.slightlySecretId) return;
+      this.recordingEndedAt = captureEndedAt;
       try {
         if (typeof recordedDurationSeconds === 'number') {
           this.uploader.setRecordingDuration(recordedDurationSeconds);

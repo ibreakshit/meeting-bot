@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stealth mode browser automation
 - Single job execution system
 - Recording functionality with duration limits
-- Calendar and participant hints for Whisper, with Google Meet display names where speaking overlap supports a match.
+- Calendar and participant hints for Whisper, with Google Meet, Microsoft Teams, and Zoom display names where speaking overlap supports a match.
 
 ### Changed
 - Number transcript speaker names by matched talk time when several diarized speakers match the same participant.

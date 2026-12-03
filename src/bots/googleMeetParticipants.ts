@@ -1,18 +1,16 @@
 import type { Page } from 'playwright';
 import type { Logger } from 'winston';
-import type { ParticipantTimeline } from '../lib/meetingContext';
+import { trackParticipants, type ParticipantSample } from './participantTimeline';
 
-interface ParticipantSample {
-  time: number;
+interface MeetParticipantSample extends ParticipantSample {
   tileCount: number;
   tileSpeechAvailable: boolean;
   expectedCount: number;
   panelOpen: boolean;
-  participants: { id: string; name: string; speaking: boolean }[];
 }
 
 // Serialized for CDP's isolated world. Keep its dependencies inside the function.
-function readParticipants(botName: string): ParticipantSample {
+function readParticipants(botName: string): MeetParticipantSample {
   const tileSelector = '[data-participant-id][data-tile-media-id]';
   const list = document.querySelector('[role="list"][aria-label="Participants"], [role="list"][aria-label="참가자"], [role="region"][aria-label="In call"] [role="list"]');
   const tiles = [...document.querySelectorAll(tileSelector)];
@@ -70,13 +68,13 @@ export async function openMeetParticipantReader(page: Page) {
       frameId: frameTree.frame.id, worldName: 'meeting-bot-participants'
     });
     return {
-      async read(botName: string): Promise<ParticipantSample> {
+      async read(botName: string): Promise<MeetParticipantSample> {
         const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
           contextId: executionContextId, expression: `(${readParticipants.toString()})(${JSON.stringify(botName)})`,
           returnByValue: true, silent: true
         });
         if (exceptionDetails || !result.value) throw new Error('Participant DOM read failed');
-        return result.value as ParticipantSample;
+        return result.value as MeetParticipantSample;
       },
       close: () => session.detach()
     };
@@ -87,87 +85,17 @@ export async function openMeetParticipantReader(page: Page) {
 }
 
 export function trackMeetParticipants(page: Page, botName: string, recordingStart: number, logger: Logger) {
-  const intervalMs = 250;
-  const namesById = new Map<string, string>();
-  const active = new Map<string, { name: string; start: number }>();
-  const intervals: (ParticipantTimeline['intervals'][number] & { id: string })[] = [];
-  let reader: Awaited<ReturnType<typeof openMeetParticipantReader>> | undefined;
-  let next: NodeJS.Timeout | undefined;
-  let stopped = false;
   let fallbackTried = false;
-  let panelObserved = false;
-  let tileCount = 0;
   let tileSpeechAvailable = false;
-  let samples = 0;
-  let lastTime = 0;
-
-  const finishTurn = (id: string, end: number) => {
-    const start = active.get(id);
-    if (start && end > start.start) intervals.push({ id, ...start, end });
-    active.delete(id);
-  };
-
-  async function poll() {
-    if (stopped || page.isClosed()) return;
-    const started = performance.now();
-    try {
-      reader ||= await openMeetParticipantReader(page);
-      if (stopped) {
-        await reader.close().catch(() => undefined);
-        return;
-      }
-      const sample = await reader.read(botName);
-      if (stopped) return;
-      samples++;
-      if (lastTime && (sample.time - recordingStart) / 1000 - lastTime > 0.75) {
-        for (const id of active.keys()) finishTurn(id, lastTime + intervalMs / 1000);
-      }
-      lastTime = Math.max(0, (sample.time - recordingStart) / 1000);
-      tileCount = sample.tileCount;
+  return trackParticipants(page, botName, recordingStart, logger, 'Meet', () => openMeetParticipantReader(page), {
+    async onSample(sample, elapsed) {
       tileSpeechAvailable ||= sample.tileSpeechAvailable;
-      panelObserved ||= sample.panelOpen;
-      const speaking = new Set<string>();
-      for (const { id, name, speaking: isSpeaking } of sample.participants) {
-        namesById.set(id, name);
-        if (!isSpeaking) continue;
-        speaking.add(id);
-        if (active.get(id)?.name !== name) {
-          finishTurn(id, lastTime);
-          active.set(id, { name, start: lastTime });
-        }
-      }
-      for (const id of active.keys()) if (!speaking.has(id)) finishTurn(id, lastTime);
-      if (!fallbackTried && !sample.panelOpen && lastTime >= 1.5 &&
-          (!tileSpeechAvailable || sample.expectedCount > sample.participants.length + 1)) {
-        fallbackTried = true;
-        await page.keyboard.press('Control+Alt+p').catch(() => {
-          if (!stopped) logger.warn('Meet People panel shortcut unavailable', { samples, tileCount });
-        });
-      }
-    } catch {
-      if (!stopped) logger.warn('Meet participant DOM unavailable', { samples, tileCount, panelObserved });
-      void reader?.close().catch(() => undefined);
-      reader = undefined;
-      return;
+      if (fallbackTried || sample.panelOpen || elapsed < 1.5 ||
+          (tileSpeechAvailable && sample.expectedCount <= sample.participants.length + 1)) return;
+      fallbackTried = true;
+      await page.keyboard.press('Control+Alt+p').catch(() => {
+        logger.warn('Meet People panel shortcut unavailable', { tileCount: sample.tileCount });
+      });
     }
-    if (!stopped) next = setTimeout(() => { void poll(); }, Math.max(0, intervalMs - (performance.now() - started)));
-  }
-
-  void poll();
-  return (recordingEnd?: number): ParticipantTimeline => {
-    stopped = true;
-    if (next) clearTimeout(next);
-    void reader?.close().catch(() => undefined);
-    const end = Math.min(recordingEnd ?? Infinity, lastTime + intervalMs / 1000);
-    for (const id of active.keys()) finishTurn(id, end);
-    const names = [...new Set(namesById.values())];
-    // A shared display name cannot identify a particular participant.
-    const nameCounts = new Map<string, number>();
-    for (const name of namesById.values()) nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
-    const turns = intervals.filter(turn => nameCounts.get(turn.name) === 1).map(({ name, start, end }) => ({ name, start, end }));
-    const details = { samples, tileCount, panelObserved, participants: names.length, speakingIntervals: turns.length };
-    if (names.length) logger.info('Meet participant capture finished', details);
-    else logger.warn('Meet participant names unavailable', details);
-    return { names, intervals: turns };
-  };
+  });
 }
