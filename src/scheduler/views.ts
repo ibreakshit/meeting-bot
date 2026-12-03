@@ -1,7 +1,7 @@
 import type { RecordingProgress } from './processing';
 import { historyRefreshScript } from './historyRefresh';
 import { renderTranscriptDrawer, transcriptDrawerScript, transcriptDrawerStyles } from './transcriptView';
-import type { BotSettings, DispatchRecord, RuntimeView, SchedulerConfig, SchedulerState } from './types';
+import type { BotSettings, DispatchRecord, MeetingGroup, RuntimeView, SchedulerConfig, SchedulerState } from './types';
 import { icon } from './icons';
 const escape = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[character] ?? character));
 const when = (value: number | undefined): string => value === undefined ? 'Not yet observed' : escape(new Date(value).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }));
@@ -314,9 +314,10 @@ let invitePending = false;
 let inviteComplete = false;
 let inviteRequestId;
 let scheduleRefresh;
+let scheduleRequests = 0;
 const resumeRefresh = () => {
   clearTimeout(scheduleRefresh);
-  if (${refresh} && !inviteDialog.open && !invitePending) scheduleRefresh = setTimeout(() => {
+  if (${refresh} && !inviteDialog.open && !invitePending && !scheduleRequests) scheduleRefresh = setTimeout(() => {
     if (!inviteDialog.open && !invitePending) location.reload();
   }, 30000);
 };
@@ -410,7 +411,13 @@ inviteForm.addEventListener('submit', async event => {
 document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-url]');
   if (!button) return;
-  button.disabled = true;
+  const row = button.closest('.meeting-row');
+  const controls = row ? [...row.querySelectorAll('button[data-url]')] : [button];
+  if (row) {
+    scheduleRequests++;
+    clearTimeout(scheduleRefresh);
+  }
+  controls.forEach(control => { control.disabled = true; });
   try {
     const response = await fetch(button.dataset.url, {
       method: 'POST',
@@ -419,12 +426,30 @@ document.addEventListener('click', async event => {
     });
     const result = await response.json();
     if (!response.ok) throw Error(result.error || 'Request failed');
-    if (result.url) location.assign(result.url);
+    if (row && result.meetingRow) {
+      const template = document.createElement('template');
+      template.innerHTML = result.meetingRow;
+      const updated = template.content.firstElementChild;
+      updated.querySelector('.meeting-evidence').open = row.querySelector('.meeting-evidence').open;
+      localizeTimes(updated);
+      row.replaceWith(updated);
+      const buttons = [...updated.querySelectorAll('button[data-url]')];
+      if (document.activeElement === document.body) {
+        (buttons.find(control => control.dataset.body === button.dataset.body) || buttons[0]).focus({ preventScroll: true });
+      }
+      document.getElementById('feedback').textContent = '';
+    }
+    else if (result.url) location.assign(result.url);
     else if (button.dataset.url === ${JSON.stringify(`${basePath}/auth/logout`)}) location.assign(${JSON.stringify(`${basePath}/`)});
     else location.reload();
   } catch (error) {
     document.getElementById('feedback').textContent = error.message;
-    button.disabled = false;
+  } finally {
+    controls.forEach(control => { control.disabled = false; });
+    if (row) {
+      scheduleRequests--;
+      resumeRefresh();
+    }
   }
 });
 document.addEventListener('change', async event => {
@@ -472,7 +497,7 @@ function dispatchDetails(dispatch: DispatchRecord, config?: SchedulerConfig, mee
   const state = dispatch.outcome?.conflict ? 'Conflicting results - unknown' : dispatch.outcome?.status === 'completed' ? 'Recording uploaded' : dispatch.outcome?.status === 'failed' ? 'Permanent failure' : dispatch.state === 'picked_up' ? 'Picked up' : dispatch.state === 'removed' && /ended|expired|missed/.test(dispatch.reason || '') ? 'Missed before pickup' : dispatch.state;
   const latestObservation = dispatch.firstObservedAt !== undefined ? `Pickup first observed ${when(dispatch.firstObservedAt)}` : 'No worker pickup observation';
   const possibleLatePickup = dispatch.firstObservedAt !== undefined && dispatch.firstObservedAt >= dispatch.scheduledEnd;
-  return `<div class="detail">${badge(state, dispatch.outcome?.status === 'completed')}<span>Bot ${escape(dispatch.botId)}</span>${dispatch.workerId ? `<span>Worker ${escape(dispatch.workerId)}</span>` : ''}${dispatch.state === 'queued' && dispatch.scheduledStart < Date.now() ? `<span>Queued delay: ${Math.floor((Date.now() - dispatch.scheduledStart) / 60000)} min</span>` : ''}</div>${possibleLatePickup ? `<p class="banner">Possible late pickup: the worker was first observed holding this job at ${when(dispatch.firstObservedAt)}, after its scheduled end. Exact pickup time is unknown.</p>` : ''}${dispatch.source === 'manual' && dispatch.state === 'queued' ? `<p class="muted">Pickup deadline: ${when(dispatch.scheduledEnd)}</p>` : ''}${dispatch.reason ? `<p>${diagnostic(dispatch.reason, config)}</p>` : ''}${dispatch.state === 'unknown' ? `<p class="banner">Execution unknown. ${latestObservation}. Investigate the worker before recovery. Join does not retry this execution.</p>` : ''}${dispatch.calendarChangedAt ? `<p class="banner">Calendar changed after pickup: ${escape(dispatch.changedFields?.join(', '))}. Detected ${when(dispatch.calendarChangedAt)}. This execution keeps its original target and schedule.</p>` : ''}${dispatch.outcome?.error ? `<p>${diagnostic(dispatch.outcome.error.message, config)}</p>` : ''}${dispatch.recording ? recordingLink(dispatch, config, meetingView) : ''}`;
+  return `<div class="detail">${badge(state, dispatch.outcome?.status === 'completed')}<span>Bot ${escape(dispatch.botId)}</span>${dispatch.workerId ? `<span>Worker ${escape(dispatch.workerId)}</span>` : ''}${dispatch.state === 'queued' && dispatch.scheduledStart < Date.now() ? `<span>Queued delay: ${Math.floor((Date.now() - dispatch.scheduledStart) / 60000)} min</span>` : ''}</div>${possibleLatePickup ? `<p class="banner">Possible late pickup: the worker was first observed holding this job at ${when(dispatch.firstObservedAt)}, after its scheduled end. Exact pickup time is unknown.</p>` : ''}${dispatch.source === 'manual' && dispatch.state === 'queued' ? `<p class="muted">Pickup deadline: ${when(dispatch.scheduledEnd)}</p>` : ''}${dispatch.reason ? `<p>${diagnostic(dispatch.reason, config)}</p>` : ''}${dispatch.state === 'unknown' ? `<p class="banner">Execution unknown. ${latestObservation}. Investigate the worker before recovery. Schedule Bot does not retry this execution.</p>` : ''}${dispatch.calendarChangedAt ? `<p class="banner">Calendar changed after pickup: ${escape(dispatch.changedFields?.join(', '))}. Detected ${when(dispatch.calendarChangedAt)}. This execution keeps its original target and schedule.</p>` : ''}${dispatch.outcome?.error ? `<p>${diagnostic(dispatch.outcome.error.message, config)}</p>` : ''}${dispatch.recording ? recordingLink(dispatch, config, meetingView) : ''}`;
 }
 function recordingLink(dispatch: DispatchRecord, config?: SchedulerConfig, meetingView = false): string {
   const recording = dispatch.recording;
@@ -508,6 +533,23 @@ const meetingReasons: Record<string, string> = {
   'superseded snapshot': 'A newer calendar update is available.',
 };
 
+export function renderScheduleRow(group: MeetingGroup, records: DispatchRecord[], config: SchedulerConfig): string {
+  const basePath = config.basePath || '';
+  const provider = (group.primary?.link || group.members.find(member => member.link)?.link)?.provider;
+  const platform = provider === 'google' ? 'Google Meet' : provider === 'microsoft' ? 'Microsoft Teams' : provider === 'zoom' ? 'Zoom' : 'No supported platform';
+  const title = [...new Set(group.members.map(member => member.event.summary || 'Untitled meeting'))].join(' / ');
+  const calendars = [...new Set(group.members.map(member => member.calendarSummary))];
+  const overrideUrl = `${basePath}/groups/${encodeURIComponent(group.id)}/override`;
+  const ended = group.end > 0 && group.end <= Date.now();
+  const keepBoth = ended || records.some(dispatch => dispatch.state === 'picked_up' || dispatch.state === 'completed');
+  const actions = [
+    keepBoth || !group.join ? control('Schedule Bot', overrideUrl, { mode: 'join' }, true) : '',
+    keepBoth || group.join ? control('Skip', overrideUrl, { mode: 'skip' }) : '',
+    control('Reset', overrideUrl, { mode: 'automatic' }),
+  ].join('');
+  return `<article class="meeting-row"><div class="meeting-time"><strong>${agendaTime(group.start, 'time')}</strong><small>${agendaTime(group.start, 'day')}</small><small>${Math.max(0, Math.round((group.end - group.start) / 60000))} min</small></div><div class="meeting-main"><div class="meeting-heading"><div><h2>${escape(title)}</h2><div class="meeting-meta"><span class="badge provider-${escape(provider || 'unknown')}">${icon(provider === 'google' ? 'googlemeet' : provider === 'microsoft' ? 'microsoftteams' : provider === 'zoom' ? 'zoom' : 'video')}${platform}</span>${calendars.map(calendar => `<span class="badge calendar-label">${escape(calendar)}</span>`).join('')}</div></div><div class="actions" role="group" aria-label="Actions for ${escape(title)}">${actions}</div></div><div class="meeting-decision"><span class="badge ${group.join ? 'good' : 'skip'}">${group.join ? 'Will join' : 'Will skip'}</span></div><p class="meeting-reason">${escape(meetingReasons[group.reason] || group.reason)}</p>${records.map(dispatch => dispatchDetails(dispatch, config)).join('')}<details class="meeting-evidence"><summary>Meeting details</summary><p class="muted">${when(group.start)} - ${when(group.end)}</p><div class="detail">${group.members.map(member => `<span>${escape(member.calendarSummary)} · ${escape(member.sourceStatus)}</span>`).join('')}</div>${records.length === 0 ? '<p class="muted">Pending schedule</p>' : ''}<p class="notice">Schedule Bot follows the meeting schedule and eligibility checks. Changes cannot recall or replace a claimed execution.</p></details></div></article>`;
+}
+
 export function renderSchedule(state: SchedulerState, view: RuntimeView, dispatches: DispatchRecord[], config: SchedulerConfig): string {
   const now = Date.now();
   const basePath = config.basePath || '';
@@ -523,11 +565,7 @@ export function renderSchedule(state: SchedulerState, view: RuntimeView, dispatc
   const rows = [...view.groups].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)).map(group => {
     const records = dispatches.filter(dispatch => dispatch.memberInstanceKeys.some(key => group.memberKeys.includes(key)));
     records.forEach(dispatch => visible.add(dispatch.botId));
-    const provider = (group.primary?.link || group.members.find(member => member.link)?.link)?.provider;
-    const platform = provider === 'google' ? 'Google Meet' : provider === 'microsoft' ? 'Microsoft Teams' : provider === 'zoom' ? 'Zoom' : 'No supported platform';
-    const title = [...new Set(group.members.map(member => member.event.summary || 'Untitled meeting'))].join(' / ');
-    const calendars = [...new Set(group.members.map(member => member.calendarSummary))];
-    return `<article class="meeting-row"><div class="meeting-time"><strong>${agendaTime(group.start, 'time')}</strong><small>${agendaTime(group.start, 'day')}</small><small>${Math.max(0, Math.round((group.end - group.start) / 60000))} min</small></div><div class="meeting-main"><div class="meeting-heading"><div><h2>${escape(title)}</h2><div class="meeting-meta"><span class="badge provider-${escape(provider || 'unknown')}">${icon(provider === 'google' ? 'googlemeet' : provider === 'microsoft' ? 'microsoftteams' : provider === 'zoom' ? 'zoom' : 'video')}${platform}</span>${calendars.map(calendar => `<span class="badge calendar-label">${escape(calendar)}</span>`).join('')}</div></div><div class="actions" role="group" aria-label="Actions for ${escape(title)}">${control('Join', `${basePath}/groups/${encodeURIComponent(group.id)}/override`, { mode: 'join' }, true)}${control('Skip', `${basePath}/groups/${encodeURIComponent(group.id)}/override`, { mode: 'skip' })}${control('Reset', `${basePath}/groups/${encodeURIComponent(group.id)}/override`, { mode: 'automatic' })}</div></div><div class="meeting-decision"><span class="badge ${group.join ? 'good' : 'skip'}">${group.join ? 'Will join' : 'Will skip'}</span></div><p class="meeting-reason">${escape(meetingReasons[group.reason] || group.reason)}</p>${records.map(dispatch => dispatchDetails(dispatch, config)).join('')}<details class="meeting-evidence"><summary>Meeting details</summary><p class="muted">${when(group.start)} - ${when(group.end)}</p><div class="detail">${group.members.map(member => `<span>${escape(member.calendarSummary)} · ${escape(member.sourceStatus)}</span>`).join('')}</div>${records.length === 0 ? '<p class="muted">Pending schedule</p>' : ''}<p class="notice">Join follows the meeting schedule and eligibility checks. Changes cannot recall or replace a claimed execution.</p></details></div></article>`;
+    return renderScheduleRow(group, records, config);
   }).join('');
   const manual = dispatches.filter(dispatch => dispatch.source === 'manual' && !visible.has(dispatch.botId) && ['queued', 'picked_up', 'unknown'].includes(dispatch.state)).sort((a, b) => b.pushedAt - a.pushedAt).map(dispatch => `<article class="card"><h2>${escape(manualTitle(dispatch))}</h2><p class="muted">Invited ${when(dispatch.pushedAt)}</p>${dispatchDetails(dispatch, config)}</article>`).join('');
   const retained = dispatches.filter(dispatch => dispatch.source !== 'manual' && !visible.has(dispatch.botId) && ['picked_up', 'unknown', 'queued'].includes(dispatch.state)).map(dispatch => `<article class="card"><h2>Retained execution</h2><p class="muted">The calendar event is no longer in this schedule.</p><p>${when(dispatch.scheduledStart)} - ${when(dispatch.scheduledEnd)}</p>${dispatchDetails(dispatch, config)}</article>`).join('');
