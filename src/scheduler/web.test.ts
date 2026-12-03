@@ -113,6 +113,66 @@ test('Schedule orders meetings and distinguishes stale, busy and missing worker 
   });
 });
 
+test('Schedule offers the opposite bot action and switches in place', { timeout: 30000 }, async () => {
+  const { chromium } = await import('playwright');
+  const f = fixture();
+  const now = Date.now();
+  const upcoming = meetingGroup({ start: now + 3600000, end: now + 5400000 });
+  upcoming.members[0].link = { provider: 'google', roomId: 'abc-defg-hij', url: 'https://meet.google.com/abc-defg-hij' };
+  const other = (id: string, title: string, start: number, end: number) => meetingGroup({
+    id, memberKeys: [id], start, end,
+    members: [{ ...upcoming.members[0], key: id, event: { id, summary: title } }],
+  });
+  const waiting = other('waiting', 'Unscheduled meeting', now + 7200000, now + 9000000);
+  const active = other('active', 'In progress', now - 60000, now + 600000);
+  const ended = other('ended', 'Ended meeting', now - 7200000, now - 3600000);
+  f.deps.ledger.listDispatches = async () => [dispatchRecord({ memberInstanceKeys: ['active'], state: 'picked_up' })];
+  const view = f.deps.runtime.view;
+  f.deps.runtime.view = () => ({ ...view(), groups: [
+    { ...upcoming, join: f.state.overrides.k?.mode !== 'skip', reason: f.state.overrides.k?.mode === 'skip' ? 'skip override' : 'automatic' },
+    { ...waiting, join: false, reason: 'alone' }, active, ended,
+  ] });
+  await server(f, async url => {
+    f.deps.config.baseUrls.push(url);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.context().addCookies([{ name: 'scheduler_session', value: cookie(f).split('=')[1], url }]);
+      for (const [size, width, height] of [['desktop', 1280, 900], ['mobile', 390, 844]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.goto(url);
+        const actions = (title: string) => page.getByRole('group', { name: 'Actions for ' + title, exact: true });
+        const controls = actions('Meeting');
+        const labels = (title: string) => actions(title).getByRole('button').allTextContents();
+        assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
+        assert.deepEqual(await labels('Unscheduled meeting'), ['Schedule Bot', 'Reset']);
+        assert.deepEqual(await labels('In progress'), ['Schedule Bot', 'Skip', 'Reset']);
+        assert.deepEqual(await labels('Ended meeting'), ['Schedule Bot', 'Skip', 'Reset']);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        const artifacts = process.env.SCHEDULE_SCREENSHOT_DIR;
+        if (artifacts) await page.screenshot({ path: join(artifacts, size + '-will-join.png'), fullPage: true });
+        const body = await page.locator('body').elementHandle();
+        await controls.getByRole('button', { name: 'Skip', exact: true }).click();
+        await controls.getByRole('button', { name: 'Schedule Bot', exact: true }).waitFor({ timeout: 3000 });
+        assert.deepEqual(await labels('Meeting'), ['Schedule Bot', 'Reset']);
+        await page.getByText('You asked the bot to skip this meeting.', { exact: true }).waitFor({ timeout: 3000 });
+        assert.equal(await body?.evaluate(element => element === document.body), true);
+        if (artifacts) {
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await page.screenshot({ path: join(artifacts, size + '-will-skip.png'), fullPage: true });
+        }
+        await page.reload();
+        assert.deepEqual(await labels('Meeting'), ['Schedule Bot', 'Reset']);
+        await controls.getByRole('button', { name: 'Schedule Bot', exact: true }).click();
+        await controls.getByRole('button', { name: 'Skip', exact: true }).waitFor({ timeout: 3000 });
+        assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
+        await page.reload();
+        assert.deepEqual(await labels('Meeting'), ['Skip', 'Reset']);
+      }
+    } finally { await browser.close(); }
+  });
+});
+
 test('manual invitation endpoint requires an owner and same-origin submission', async () => {
   const f = fixture();
   f.deps.config.basePath = '/meeting-bot';
