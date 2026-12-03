@@ -21,8 +21,9 @@ export interface LedgerDiagnostic {
 // Every script validates every key it may write before its first mutation. Redis
 // scripts prevent interleaving, but a runtime error does not roll back writes.
 const SCRIPT_COMMON = `
-local expectedTypes = {'string', 'hash', 'hash', 'zset', 'set', 'hash', 'list', 'list', 'list'}
+local expectedTypes = {'string', 'hash', 'hash', 'zset', 'set', 'hash', 'list', 'list', 'set'}
 for i, key in ipairs(KEYS) do
+  if i > #expectedTypes then break end
   local actual = redis.call('TYPE', key).ok
   if actual ~= 'none' and actual ~= expectedTypes[i] then
     return redis.error_reply('Unexpected Redis key type: ' .. key)
@@ -30,6 +31,12 @@ for i, key in ipairs(KEYS) do
 end
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then
   return redis.error_reply('Scheduler dataset marker missing or incompatible; explicit initialization required')
+end
+local function tombstone(kind, id)
+  return kind .. ':' .. redis.sha1hex(id)
+end
+local function deleted(kind, id)
+  return redis.call('SISMEMBER', KEYS[9], tombstone(kind, id)) == 1
 end
 local function loadRecord(botId)
   local raw = redis.call('HGET', KEYS[2], botId)
@@ -50,7 +57,10 @@ local function saveRecord(record)
 end
 local function visibleHistory(botId, timestamp)
   redis.call('ZADD', KEYS[4], timestamp, botId)
-  redis.call('ZREMRANGEBYRANK', KEYS[4], 0, -201)
+  for _, oldId in ipairs(redis.call('ZRANGE', KEYS[4], 0, -201)) do
+    local old = loadRecord(oldId)
+    if not old or not old.deleting then redis.call('ZREM', KEYS[4], oldId) end
+  end
 end
 local function mergeRecording(record, incoming)
   if not incoming or incoming == cjson.null then return end
@@ -73,6 +83,10 @@ end
 const ENQUEUE_SCRIPT = SCRIPT_COMMON + `
 local candidate = cjson.decode(ARGV[2])
 local replaces = ARGV[3]
+if deleted('bot', candidate.botId) then return false end
+for _, member in ipairs(candidate.memberInstanceKeys) do
+  if deleted('member', member) then return false end
+end
 local existing = loadRecord(candidate.botId)
 if existing then
   if candidate.source == 'manual' and existing.payload.url ~= candidate.payload.url then
@@ -188,13 +202,13 @@ return encoded
 
 const ATTACH_SCRIPT = SCRIPT_COMMON + `
 local record = loadRecord(ARGV[2])
-if not record or nonblocking(record) then return false end
+if not record or record.deleting or nonblocking(record) then return false end
 local members = cjson.decode(ARGV[3])
 local membership = {}
 local additions = {}
 for _, member in ipairs(record.memberInstanceKeys) do membership[member] = true end
 for _, member in ipairs(members) do
-  if not membership[member] then
+  if not membership[member] and not deleted('member', member) then
     local ownerId = redis.call('HGET', KEYS[3], member)
     local owner = ownerId and loadRecord(ownerId) or nil
     if ownerId and not owner then return redis.error_reply('Instance index has no dispatch record') end
@@ -213,7 +227,7 @@ return true
 
 const OBSERVE_SCRIPT = SCRIPT_COMMON + `
 local record = loadRecord(ARGV[2])
-if not record then return false end
+if not record or record.deleting then return false end
 local patch = cjson.decode(ARGV[3])
 local terminal = record.outcome ~= nil or nonblocking(record)
 for field, value in pairs(patch) do
@@ -227,6 +241,7 @@ return true
 const REPORT_SCRIPT = SCRIPT_COMMON + `
 local report = cjson.decode(ARGV[3])
 local record = loadRecord(ARGV[2])
+if deleted('bot', ARGV[2]) or (record and record.deleting) then return true end
 if not record then
   local archive = cjson.encode({kind = ARGV[4], report = report})
   redis.call('RPUSH', KEYS[7], archive)
@@ -264,15 +279,23 @@ return true
 `;
 
 const INGEST_SCRIPT = SCRIPT_COMMON + `
-if redis.call('LINDEX', KEYS[9], 0) ~= ARGV[2] then return false end
+local sourceType = redis.call('TYPE', KEYS[10]).ok
+if sourceType ~= 'list' and sourceType ~= 'none' then return redis.error_reply('Unexpected result list type') end
+if redis.call('LINDEX', KEYS[10], 0) ~= ARGV[2] then return false end
 local digest = ARGV[3]
 if redis.call('SISMEMBER', KEYS[5], digest) == 1 then
-  redis.call('LPOP', KEYS[9])
+  redis.call('LPOP', KEYS[10])
   return true
 end
 local update = cjson.decode(ARGV[4])
 local record = nil
-if update.botId then record = loadRecord(update.botId) end
+if update.botId then
+  record = loadRecord(update.botId)
+  if deleted('bot', update.botId) or (record and record.deleting) then
+    redis.call('LPOP', KEYS[10])
+    return true
+  end
+end
 local encoded = nil
 local archive = nil
 if update.valid and record then
@@ -289,7 +312,7 @@ if update.valid and record then
   mergeRecording(record, update.recording)
   encoded = cjson.encode(record)
 else
-  archive = cjson.encode({kind = update.valid and 'unscheduled result' or 'malformed result', source = KEYS[9], raw = ARGV[2], error = update.error, receivedAt = tonumber(ARGV[5])})
+  archive = cjson.encode({kind = update.valid and 'unscheduled result' or 'malformed result', source = KEYS[10], raw = ARGV[2], error = update.error, receivedAt = tonumber(ARGV[5])})
 end
 -- Persist evidence and the merged terminal summary before acknowledging the list.
 redis.call('HSET', KEYS[6], digest, ARGV[2])
@@ -301,9 +324,142 @@ else
   redis.call('LTRIM', KEYS[7], -200, -1)
 end
 redis.call('SADD', KEYS[5], digest)
-redis.call('LPOP', KEYS[9])
+redis.call('LPOP', KEYS[10])
 return true
 `;
+
+const DELETE_SCRIPT = SCRIPT_COMMON + `
+local extraTypes = {'hash', 'list', 'zset', 'hash'}
+for i = 10, #KEYS do
+  local actual = redis.call('TYPE', KEYS[i]).ok
+  if actual ~= 'none' and actual ~= (extraTypes[i - 9] or 'list') then
+    return redis.error_reply('Unexpected deletion key type')
+  end
+end
+local botId = ARGV[2]
+local record = loadRecord(botId)
+if not record then
+  if deleted('bot', botId) then return 'deleted' end
+  return 'missing'
+end
+if not redis.call('ZSCORE', KEYS[4], botId) then return 'missing' end
+local function decode(raw)
+  local ok, value = pcall(cjson.decode, raw)
+  if ok and type(value) == 'table' then return value end
+end
+local function botOf(report)
+  return report and (report.botId or (type(report.metadata) == 'table' and report.metadata.botId))
+end
+local function storageOf(report)
+  if report and type(report.metadata) == 'table' and type(report.metadata.storage) == 'table' then
+    return report.metadata.storage
+  end
+end
+local function sameLocation(left, right)
+  return left and right and left.provider == right.provider and left.bucket == right.bucket and left.key == right.key
+end
+local transcriptIds = {}
+for _, raw in ipairs(redis.call('HVALS', KEYS[10])) do
+  local job = cjson.decode(raw)
+  if job.source.botId == botId then
+    if redis.call('ZSCORE', KEYS[12], job.jobId) or redis.call('LPOS', KEYS[11], job.jobId)
+      or job.originalState == 'queued' or job.originalState == 'running'
+      or job.correctionState == 'pending' or job.correctionState == 'running' then return 'transcribing' end
+    table.insert(transcriptIds, job.jobId)
+  end
+end
+if not record.deleting then
+  if redis.call('LPOS', KEYS[8], record.serializedPayload) then return 'busy' end
+  for i = 16, #KEYS do
+    if redis.call('LPOS', KEYS[i], record.serializedPayload) then return 'busy' end
+  end
+  if (not record.outcome or record.outcome.status == 'unknown') and not record.removedBeforePickup then
+    for i = #(record.logs or {}), 1, -1 do
+      local log = record.logs[i]
+      if log.category == 'RecordingProcessing' then
+        if log.subCategory == 'encoding' or log.subCategory == 'uploading' then return log.subCategory end
+        break
+      end
+    end
+    return 'busy'
+  end
+  for i = 14, 15 do
+    for _, raw in ipairs(redis.call('LRANGE', KEYS[i], 0, -1)) do
+      if botOf(decode(raw)) == botId then return 'busy' end
+    end
+  end
+end
+local location = record.recording and record.recording.storage
+if record.recording and (record.recording.locationConflict or not location or location.provider ~= 's3' or not location.key) then
+  return 'ambiguous'
+end
+for _, raw in ipairs(redis.call('HVALS', KEYS[2])) do
+  local other = cjson.decode(raw)
+  if other.botId ~= botId and other.recording and sameLocation(other.recording.storage, location) then return 'ambiguous' end
+end
+local evidence = {}
+local rawEvidence = redis.call('HGETALL', KEYS[6])
+for i = 1, #rawEvidence, 2 do
+  local report = decode(rawEvidence[i + 1])
+  local reportBot = botOf(report)
+  local storage = storageOf(report)
+  if reportBot == botId then
+    if storage and not sameLocation(storage, location) then return 'ambiguous' end
+    table.insert(evidence, rawEvidence[i])
+  elseif sameLocation(storage, location) then return 'ambiguous' end
+end
+if ARGV[3] == 'begin' then
+  for _, member in ipairs(record.memberInstanceKeys) do
+    local owner = redis.call('HGET', KEYS[3], member)
+    if owner == botId or not owner then redis.call('SADD', KEYS[9], tombstone('member', member)) end
+  end
+  record.deleting = true
+  if not record.deletionTranscriptIds then record.deletionTranscriptIds = {} end
+  for _, id in ipairs(transcriptIds) do
+    table.insert(record.deletionTranscriptIds, id)
+  end
+  saveRecord(record)
+  -- Remove terminal manifests in the same transaction that blocks new work.
+  -- A worker running an older release cannot manually retry these jobs.
+  for _, id in ipairs(transcriptIds) do
+    redis.call('HDEL', KEYS[10], id)
+    redis.call('HDEL', KEYS[13], id)
+  end
+  return cjson.encode({record=record, transcriptIds=record.deletionTranscriptIds})
+end
+if not record.deleting then return 'missing' end
+for _, id in ipairs(transcriptIds) do
+  redis.call('HDEL', KEYS[10], id)
+  redis.call('LREM', KEYS[11], 0, id)
+  redis.call('ZREM', KEYS[12], id)
+  redis.call('HDEL', KEYS[13], id)
+end
+for _, field in ipairs(evidence) do
+  redis.call('HDEL', KEYS[6], field)
+  redis.call('SREM', KEYS[5], field)
+end
+for _, raw in ipairs(redis.call('LRANGE', KEYS[7], 0, -1)) do
+  local archive = decode(raw)
+  if archive and (botOf(archive.report) == botId or botOf(archive.raw and decode(archive.raw)) == botId) then
+    redis.call('LREM', KEYS[7], 0, raw)
+  end
+end
+for _, member in ipairs(record.memberInstanceKeys) do
+  local owner = redis.call('HGET', KEYS[3], member)
+  if owner == botId or not owner then
+    redis.call('HDEL', KEYS[3], member)
+    redis.call('SADD', KEYS[9], tombstone('member', member))
+  end
+end
+redis.call('SADD', KEYS[9], tombstone('bot', botId))
+redis.call('ZREM', KEYS[4], botId)
+redis.call('HDEL', KEYS[2], botId)
+return 'deleted'
+`;
+
+export class MeetingDeletionError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -336,19 +492,20 @@ export class RedisLedger {
   private readonly keys: string[];
   private readonly marker: string;
   private readonly transcripts?: TranscriptQueue;
+  private readonly deletions = new Set<string>();
 
   constructor(private readonly client: RedisClient, private readonly config: LedgerConfig) {
     const queueNames = [config.queueName, config.resultList, config.failureList, ...config.workers.map(worker => worker.processingQueue)];
     if (queueNames.some(name => !nonempty(name)) || new Set(queueNames).size !== queueNames.length || new Set(config.workers.map(worker => worker.id)).size !== config.workers.length) throw new Error('Redis list and worker identities must be unique');
     const prefix = `${config.queueName}:scheduler:`;
-    this.keys = ['dataset', 'dispatches', 'instances', 'history', 'seen', 'evidence', 'archives'].map(name => prefix + name).concat(config.queueName);
-    if (queueNames.some(name => this.keys.slice(0, 7).includes(name))) throw new Error('Redis list collides with scheduler ledger');
+    this.keys = ['dataset', 'dispatches', 'instances', 'history', 'seen', 'evidence', 'archives'].map(name => prefix + name).concat(config.queueName, prefix + 'deleted');
+    if (queueNames.some(name => this.keys.filter(name => name !== config.queueName).includes(name))) throw new Error('Redis list collides with scheduler ledger');
     if (config.transcriptionEnabled && config.s3?.bucket) this.transcripts = new TranscriptQueue(client, config.queueName, config.s3.bucket);
     this.marker = JSON.stringify({ version: 1, queueName: config.queueName, resultList: config.resultList, failureList: config.failureList });
   }
 
-  private async run(script: string, args: string[], source?: string): Promise<unknown> {
-    return this.client.eval(script, { keys: source ? [...this.keys, source] : this.keys, arguments: [this.marker, ...args] });
+  private async run(script: string, args: string[], extraKeys: string[] = []): Promise<unknown> {
+    return this.client.eval(script, { keys: [...this.keys, ...extraKeys], arguments: [this.marker, ...args] });
   }
 
   private async persistenceConfiguration(): Promise<void> {
@@ -378,6 +535,7 @@ export class RedisLedger {
     if (!this.transcripts) return;
     await this.transcripts.activate();
     for (const record of await this.listDispatches()) {
+      if (record.deleting) continue;
       const r = record.recording;
       if (!r || r.locationConflict || r.storage?.provider !== 's3' || !r.storage.bucket || r.storage.bucket !== this.config.s3?.bucket || !r.storage.key) continue;
       try { await this.transcripts.ensureJob({ botId: record.botId, recordingId: r.recordingId, bucket: r.storage.bucket, key: r.storage.key, calendarContext: record.calendarContext }); }
@@ -466,7 +624,7 @@ export class RedisLedger {
         } catch (error) {
           update = { valid: false, error: error instanceof SyntaxError ? 'Invalid result JSON' : error instanceof Error ? error.message : 'Malformed result' };
         }
-        const committed = await this.run(INGEST_SCRIPT, [raw, digest(source, raw), JSON.stringify(update), String(Date.now())], source);
+        const committed = await this.run(INGEST_SCRIPT, [raw, digest(source, raw), JSON.stringify(update), String(Date.now())], [source]);
         if (!committed) break;
       }
     }
@@ -475,8 +633,47 @@ export class RedisLedger {
     return { pending: lengths.some(length => length > 0) };
   }
 
+  async deletedMemberKeys(keys: string[]): Promise<string[]> {
+    if (!keys.length) return [];
+    const digests = keys.map(key => 'member:' + createHash('sha1').update(key).digest('hex'));
+    const deleted = await this.client.smIsMember(this.keys[8], digests);
+    return keys.filter((_, i) => deleted[i]);
+  }
+
+  async deleteMeeting(botId: string, erase: (record: DispatchRecord, transcriptIds: string[]) => Promise<void>): Promise<void> {
+    if (this.deletions.has(botId)) throw new MeetingDeletionError(409, 'Deletion is already in progress.');
+    this.deletions.add(botId);
+    const extraKeys = ['jobs', 'pending', 'leases', 'owners'].map(key => `${this.config.queueName}:transcripts:${key}`)
+      .concat(this.config.resultList, this.config.failureList, this.config.workers.map(worker => worker.processingQueue));
+    const refusal = (code: unknown): never => {
+      if (code === 'missing') throw new MeetingDeletionError(404, 'Meeting unavailable.');
+      const reasons: Record<string, string> = {
+        busy: 'The bot is still working on this meeting or its final status is unconfirmed.',
+        encoding: 'The recording is still compressing.',
+        uploading: 'The recording is still uploading.',
+        transcribing: 'The recording is still transcribing or awaiting a transcript worker.',
+        ambiguous: 'Recording ownership could not be verified.'
+      };
+      throw new MeetingDeletionError(409, reasons[String(code)] || 'Deletion is unavailable.');
+    };
+    try {
+      const started = await this.run(DELETE_SCRIPT, [botId, 'begin'], extraKeys);
+      if (started === 'deleted') return;
+      if (typeof started !== 'string' || !started.startsWith('{')) return refusal(started);
+      try {
+        const plan = JSON.parse(started) as { record: DispatchRecord; transcriptIds: string[] | Record<string, never> };
+        await erase(plan.record, Array.isArray(plan.transcriptIds) ? plan.transcriptIds : []);
+        if (await this.run(DELETE_SCRIPT, [botId, 'finish'], extraKeys) !== 'deleted') throw new Error();
+      } catch {
+        throw new MeetingDeletionError(503, 'Deletion is incomplete. Some meeting data may already be gone. Retry Delete to finish.');
+      }
+    } finally {
+      this.deletions.delete(botId);
+    }
+  }
+
   async history(): Promise<DispatchRecord[]> {
-    const ids = await this.client.zRange(this.keys[3], 0, 199, { REV: true });
+    const ids = await this.client.zRange(this.keys[3], 0, -1, { REV: true });
     if (ids.length === 0) return [];
     return (await this.client.hmGet(this.keys[1], ids)).filter((raw): raw is string => raw !== null).map(raw => JSON.parse(raw) as DispatchRecord);
   }

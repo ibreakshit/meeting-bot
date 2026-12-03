@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Delete meetings, recordings, and transcripts from History, with confirmation and retry support.
 - Initial project setup
 - Multi-platform meeting bot support (Google Meet, Microsoft Teams, Zoom)
 - RESTful API endpoints for meeting management

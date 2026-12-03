@@ -1,6 +1,7 @@
 import { calendarContext } from './calendarContext';
 import { randomUUID } from 'node:crypto';
-import { buildGroups } from './group';
+import { purgeCalendarOccurrences } from './meetingDeletion';
+import { buildGroups, calendarKey as occurrenceSource, instanceKey } from './group';
 import { plan } from './planner';
 import { GooglePollError } from './google';
 import { calendarKey } from './types';
@@ -12,7 +13,7 @@ import type { SchedulerStore } from './store';
 import type { DispatchRecord, MeetingGroup, RuntimeView, SchedulerConfig, WorkerObservation, WorkerRegistration } from './types';
 
 type RuntimeLedger = Pick<RedisLedger, 'checkPersistence' | 'ingestResults' | 'listDispatches' | 'pendingPayloads' |
-  'processingPayloads' | 'enqueue' | 'remove' | 'observe' | 'attachMembers'> & Partial<Pick<RedisLedger, 'reconcileTranscriptions'>>;
+  'processingPayloads' | 'enqueue' | 'remove' | 'observe' | 'attachMembers'> & Partial<Pick<RedisLedger, 'reconcileTranscriptions' | 'deletedMemberKeys'>>;
 type RuntimeOptions = {
   now?: () => number;
   random?: () => number;
@@ -230,13 +231,16 @@ export class SchedulerRuntime {
       const task = (async () => {
         try {
           const events = await this.google.pollCalendar(account, calendar, started);
-          await this.store.update(state => {
+          await this.store.update(async state => {
             const currentAccount = state.accounts.find(item => item.id === account.id);
             const current = state.calendars.find(item => calendarKey(item) === key);
             if (!current?.watched || currentAccount?.needsReconnect || currentAccount?.refreshToken !== account.refreshToken ||
               (current.selectionRevision || 0) !== (calendar.selectionRevision || 0)) return;
             Object.assign(current, { events, verified: true, unauthorized: false, lastSuccess: this.now(),
               lastAttempt: started, lastAttemptSucceeded: true, lastError: undefined });
+            const source = occurrenceSource(current.accountId, current.id);
+            const deleted = await this.ledger.deletedMemberKeys?.(events.map(event => instanceKey(event, source)));
+            if (deleted?.length) purgeCalendarOccurrences(state, new Set(deleted));
           });
           this.schedules.set(key, { next: this.now() + 60_000 + this.random() * 5000, failures: 0, selection });
         } catch (error) {

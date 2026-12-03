@@ -168,6 +168,7 @@ export interface Outcome {
 }
 
 export interface DispatchRecord {
+  deleting?: boolean;
   botId: string;
   meetingTitle?: string;
   calendarContext?: CalendarContext;

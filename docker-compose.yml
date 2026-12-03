@@ -81,12 +81,17 @@ services:
       <<: *shared-environment
       SCHEDULER_PORT: "3001"
       SCHEDULER_STATE_PATH: /data/scheduler-state.json
+      SCHEDULER_DELETE_WORKER_ROOTS: /worker-artifacts/1:/worker-artifacts/2
     ports:
       - "127.0.0.1:3001:3001"
     volumes:
       - .:/usr/src/app
       - /usr/src/app/node_modules
       - scheduler-state:/data
+      - worker-1-recordings:/worker-artifacts/1/recordings
+      - worker-1-debug:/worker-artifacts/1/debug
+      - worker-2-recordings:/worker-artifacts/2/recordings
+      - worker-2-debug:/worker-artifacts/2/debug
     command: ["npx", "ts-node", "src/scheduler/index.ts"]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

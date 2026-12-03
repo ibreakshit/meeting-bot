@@ -5,6 +5,8 @@ import type { DispatchRecord, SchedulerConfig } from './types';
 export type RecordingProgress = Awaited<ReturnType<typeof recordingProgress>>;
 
 export async function recordingProgress(record: DispatchRecord, config: SchedulerConfig, transcriptQueue?: Pick<TranscriptQueue, 'get'>) {
+  if (record.deleting) return { videoState: 'unavailable', recordingReady: false,
+    originalState: 'unavailable', correctionState: 'unavailable', deleting: true };
   const recording = record.recording;
   const location = recording?.storage;
   const recordingReady = Boolean(recording && !recording.locationConflict && location?.provider === 's3' && location.bucket === config.s3.bucket && location.key);

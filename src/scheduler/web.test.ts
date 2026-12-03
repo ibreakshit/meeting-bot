@@ -796,3 +796,67 @@ test('open History discovers a finished meeting and updates its badge in place',
     } finally { await browser.close(); }
   });
 });
+
+test('History deletion requires an owner session and same-origin POST', async () => {
+  const f = fixture();
+  const deleted: string[] = [];
+  Object.assign(f.deps, { deleteMeeting: async (botId: string) => { deleted.push(botId); } });
+  await server(f, async url => {
+    const route = url + '/history/fixture/delete';
+    const headers = { Host: 'localhost:3001', Origin: 'http://localhost:3001', 'X-Scheduler-Request': '1' };
+    assert.equal((await fetch(route, { method: 'POST', headers })).status, 401);
+    assert.equal((await fetch(route, { method: 'POST', headers: { ...headers, Cookie: cookie(f, 'stranger@example.com') } })).status, 403);
+    const owner = { ...headers, Cookie: cookie(f) };
+    assert.equal((await fetch(route, { method: 'POST', headers: { ...owner, Origin: 'https://foreign.example' } })).status, 403);
+    assert.equal((await fetch(route, { method: 'POST', headers: { ...owner, 'X-Scheduler-Request': '' } })).status, 403);
+    assert.equal((await fetch(route, { headers: owner })).status, 404);
+    assert.deepEqual(deleted, []);
+    assert.equal((await fetch(route, { method: 'POST', headers: owner })).status, 200);
+    assert.deepEqual(deleted, ['fixture']);
+  });
+});
+
+test('History and drawer confirm deletion in Chromium and allow cancellation', { timeout: 30000 }, async () => {
+  const { chromium } = await import('playwright');
+  const { join } = await import('node:path');
+  const f = fixture();
+  f.deps.config.basePath = '/meeting-bot';
+  const meeting = dispatchRecord({ meetingTitle: 'Weekly product review', state: 'completed',
+    outcome: { status: 'completed', timestamp: new Date().toISOString() } });
+  let removed = false;
+  f.deps.ledger.history = f.deps.ledger.listDispatches = async () => removed ? [] : [meeting];
+  f.deps.deleteMeeting = async botId => { assert.equal(botId, meeting.botId); removed = true; };
+  const browser = await chromium.launch();
+  try {
+    await server(f, async origin => {
+      f.deps.config.baseUrls = [origin];
+      const [name, value] = cookie(f).split('=');
+      const page = await browser.newPage({ viewport: { width: 1250, height: 800 } });
+      await page.context().addCookies([{ name, value, url: origin + '/meeting-bot/', sameSite: 'Lax' }]);
+      await page.goto(origin + '/meeting-bot/history');
+      const artifacts = process.env.HISTORY_DELETE_SCREENSHOTS;
+      if (artifacts) await page.screenshot({ path: join(artifacts, 'history-delete.png') });
+      const row = page.getByRole('article');
+      await row.getByRole('button', { name: 'Delete', exact: true }).click();
+      const confirm = page.getByRole('dialog', { name: 'Delete Weekly product review?' });
+      assert.match(await confirm.innerText(), /recording, transcripts, and meeting data will be permanently deleted/);
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'meeting-delete-cancel');
+      if (artifacts) await page.screenshot({ path: join(artifacts, 'confirm-delete.png') });
+      await confirm.getByRole('button', { name: 'Cancel' }).click();
+      assert.equal(removed, false);
+      await row.getByRole('button', { name: 'View meeting' }).click();
+      const drawer = page.getByRole('dialog', { name: 'Weekly product review' });
+      if (artifacts) await page.screenshot({ path: join(artifacts, 'drawer-delete.png') });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await drawer.getByRole('button', { name: 'Delete', exact: true }).click();
+      if (artifacts) await page.screenshot({ path: join(artifacts, 'confirm-delete-mobile.png') });
+      await page.keyboard.press('Escape');
+      assert.equal(await drawer.isVisible(), true);
+      assert.equal(removed, false);
+      await drawer.getByRole('button', { name: 'Delete', exact: true }).click();
+      await confirm.getByRole('button', { name: 'Delete permanently' }).click();
+      await page.getByRole('heading', { name: 'No execution history yet' }).waitFor();
+      assert.equal(removed, true);
+    });
+  } finally { await browser.close(); }
+});
