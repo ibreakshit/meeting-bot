@@ -129,7 +129,7 @@ test('Zoom joins a Korean launcher and waiting room and connects computer audio 
       document.body.dataset.guestName = document.querySelector('input').value;
       document.querySelector('label').remove();
       this.remove();
-      document.body.insertAdjacentHTML('beforeend', '<p id=lobby>대기실</p>');
+      document.body.insertAdjacentHTML('beforeend', '<div id=lobby><p>대기실</p><button>나가기</button></div>');
       setTimeout(() => {
         document.querySelector('#lobby').remove();
         document.body.insertAdjacentHTML('beforeend', '<button id=audio>컴퓨터 오디오로 참가</button><button>나가기</button>');

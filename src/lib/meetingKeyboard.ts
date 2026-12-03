@@ -28,8 +28,10 @@ export async function focusControl(target: Locator, checkScreen: () => Promise<v
 }
 
 export async function pressControl(target: Locator, checkScreen: () => Promise<void> = async () => undefined, key?: 'Enter' | 'Space'): Promise<void> {
+  key ??= await target.evaluate(element =>
+    element.matches('input[type=checkbox], input[type=radio], [role=switch], [role=checkbox]'), undefined,
+  { timeout: 500 }) ? 'Space' : 'Enter';
   await focusControl(target, checkScreen);
-  key ??= await target.evaluate(element => element.matches('input[type=checkbox], input[type=radio]')) ? 'Space' : 'Enter';
   await target.page().keyboard.press(key);
 }
 

@@ -94,6 +94,8 @@ export class MicrosoftTeamsBot extends MeetBotBase {
         .or(page.locator('input[data-tid="prejoin-display-name-input"]')));
     const joinButton = (page: Page) => namedButton(page, /^(Join now|Join|Ask to join|Join meeting|지금 참가|지금 참여|참가|참여|참가 요청)$/i);
     const leaveButton = (page: Page) => namedButton(page, /^(Leave(?: meeting)?|나가기|모임 나가기|통화 나가기)$/i);
+    const lobbyIndicator = (page: Page) => visibleControl(page, page.getByText(
+      /wait(?:ing)? (?:in the lobby|for .*let you in)|(?:someone|we) will let you in|we['’]ll let you in|로비에서 대기|입장을 허용/i));
     const openPrejoin = async (page: Page, timeout: number) => {
       const launcher = visibleControl(page, namedButton(page, /^(Join meeting from this browser|Continue on this browser|Join on this browser|Join from browser|이 브라우저에서 계속(?:하기)?|이 브라우저에서 (?:참가|참여)|브라우저에서 (?:참가|참여))$/i)
         .or(page.getByRole('link', { name: /^(Continue on this browser|Join from browser|이 브라우저에서 계속(?:하기)?)$/i })));
@@ -101,7 +103,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
       const deadline = Date.now() + timeout;
       let activated = false;
       while (Date.now() < deadline) {
-        if (await prejoin.isVisible() || await leaveButton(page).isVisible()) return;
+        if (await prejoin.isVisible() || await leaveButton(page).isVisible() || await lobbyIndicator(page).isVisible()) return;
         if (!activated && await launcher.isVisible()) {
           try {
             await pressControl(launcher);
@@ -153,7 +155,7 @@ export class MicrosoftTeamsBot extends MeetBotBase {
       await this.page.goto(url, { waitUntil: 'domcontentloaded' });
       await openPrejoin(this.page, 60_000);
 
-      if (!(await leaveButton(this.page).isVisible())) {
+      if (!(await leaveButton(this.page).isVisible()) && !(await lobbyIndicator(this.page).isVisible())) {
         const target = nameField(this.page);
         if (await target.isVisible() && !(await typeControl(target, name || 'ScreenApp Notetaker'))) {
           throw new Error('Teams moved focus away from the guest name field');
@@ -176,13 +178,15 @@ export class MicrosoftTeamsBot extends MeetBotBase {
 
     let lobbySeen = false;
     try {
-      const lobby = visibleControl(this.page, this.page.getByText(/wait(?:ing)? (?:in the lobby|for .*let you in)|someone will let you in|로비에서 대기|입장을 허용/i));
+      const lobby = lobbyIndicator(this.page);
       const denied = visibleControl(this.page, this.page.getByText(MICROSOFT_REQUEST_DENIED));
       const leave = leaveButton(this.page);
       const deadline = Date.now() + config.joinWaitTime * 60 * 1000;
-      while (!(await leave.isVisible())) {
+      for (;;) {
+        const waiting = await lobby.isVisible();
+        if (!waiting && await leave.isVisible()) break;
         if (Date.now() >= deadline || await denied.isVisible()) throw new Error('Teams did not admit the bot');
-        if (!lobbySeen && await lobby.isVisible()) {
+        if (waiting && !lobbySeen) {
           lobbySeen = true;
           this._logger.info('Teams is waiting in the lobby');
         }
@@ -203,7 +207,8 @@ export class MicrosoftTeamsBot extends MeetBotBase {
     if (thumbnailId) await configureBotCameraControls(this.page, 'microsoft', this._logger, pressControl);
     pushState('joined');
     const deadline = Date.now() + 3000;
-    const close = namedButton(this.page, /^(Close|닫기)$/i);
+    const close = visibleControl(this.page, namedButton(this.page, /^(Close|닫기)$/i)
+      .or(this.page.locator('button[title="Close"], button[title="닫기"]')));
     for (let emptyPasses = 0; emptyPasses < 2 && Date.now() < deadline;) {
       if (await close.isVisible()) {
         try {
@@ -238,7 +243,8 @@ export class MicrosoftTeamsBot extends MeetBotBase {
       { input: 'input[data-tid="toggle-mute"]:not(:checked)', label: /^(Mute (?:microphone|mic)|마이크 음소거)(?:\s|$)/i },
     ];
     for (const { input, label } of controls) {
-      const target = visibleControl(this.page, this.page.locator(input).or(namedButton(this.page, label)));
+      const target = visibleControl(this.page, this.page.locator(input).or(namedButton(this.page, label))
+        .or(this.page.getByRole('switch', { name: label })).or(this.page.getByRole('checkbox', { name: label })));
       if (await target.isVisible() && await target.isEnabled()) await pressControl(target);
     }
   }

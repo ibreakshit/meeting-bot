@@ -247,7 +247,7 @@ export class ZoomBot extends BotBase {
   }
 
   private async waitForAdmission(client: Page | Frame): Promise<void> {
-    const lobby = visibleControl(client, client.getByText(/waiting room|wait for the host|host will let you in|대기실|호스트가.*(?:참가|입장)/i));
+    const lobby = visibleControl(client, client.getByText(/^waiting room$|wait(?:ing)? (?:in the waiting room|for the host)|host will let you in|^대기실$|호스트가.*(?:참가|입장)/i));
     const audio = namedButton(client, /^(?:Join (?:Audio )?(?:by|with) Computer(?: Audio)?|Computer Audio로 참가|컴퓨터 오디오로 참가|컴퓨터 오디오로 참여)$/i);
     const leave = namedButton(client, /^(?:Leave(?: Meeting)?|나가기|회의 나가기)$/i);
     const footer = client.locator('#wc-footer:visible').first();
@@ -257,18 +257,19 @@ export class ZoomBot extends BotBase {
     while (Date.now() - start < config.joinWaitTime * 60 * 1000) {
       await this.checkJoinWall(client);
       if (await client.getByText(ZOOM_REQUEST_DENIED).first().isVisible()) break;
-      if (!audioActivated && await audio.isVisible()) {
-        await pressControl(audio);
-        audioActivated = true;
-      }
-      if (await leave.isVisible() || (await footer.isVisible() &&
-          /(?:[1-9]\d*)\s*(?:participants\b|참가자|명)|참가자\s*[1-9]\d*/i.test(await footer.innerText({ timeout: 1000 })))) {
-        this._logger.info('Bot is entering the Zoom meeting after the waiting room');
-        return;
-      }
-      if (!lobbySeen && await lobby.isVisible()) {
+      if (await lobby.isVisible()) {
+        if (!lobbySeen) this._logger.info('Zoom is waiting for admission');
         lobbySeen = true;
-        this._logger.info('Zoom is waiting for admission');
+      } else {
+        if (!audioActivated && await audio.isVisible()) {
+          await pressControl(audio);
+          audioActivated = true;
+        }
+        if (await leave.isVisible() || (await footer.isVisible() &&
+            /(?:[1-9]\d*)\s*(?:participants\b|참가자|명)|참가자\s*[1-9]\d*/i.test(await footer.innerText({ timeout: 1000 })))) {
+          this._logger.info('Bot is entering the Zoom meeting after the waiting room');
+          return;
+        }
       }
       await this.page.waitForTimeout(2000);
     }

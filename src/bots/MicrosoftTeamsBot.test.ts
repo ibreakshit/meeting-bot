@@ -23,7 +23,7 @@ function fixture({ launcher, name, join, lobby, leave, close }: Record<string, s
       document.body.dataset.camera = document.querySelector('#camera').checked;
       document.body.dataset.mic = document.querySelector('#mic').checked;
       document.querySelector('#prejoin').remove();
-      document.body.insertAdjacentHTML('beforeend', '<p id="lobby">${lobby}</p>');
+      document.body.insertAdjacentHTML('beforeend', '<div id="lobby"><p>${lobby}</p><button>${leave}</button></div>');
       setTimeout(() => {
         document.querySelector('#lobby').remove();
         document.body.insertAdjacentHTML('beforeend',
@@ -69,6 +69,7 @@ for (const [locale, names] of Object.entries(labels)) {
     let dataset: Record<string, string | undefined> = {};
     // ffmpeg recording and uploads are outside this fixture; capture what the join left behind instead.
     bot.recordMeetingPageWithFFmpeg = async () => {
+      assert.equal(await bot.page.locator('#lobby').count(), 0, 'Recording must wait until admission');
       clicks = await bot.page.evaluate(() => (window as unknown as { clicks: Click[] }).clicks);
       dataset = await bot.page.evaluate(() => ({ ...document.body.dataset }));
     };
