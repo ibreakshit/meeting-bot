@@ -891,7 +891,7 @@ test('Join Now uses owner and same-origin guards and reports each execution stat
     const scenarios: Array<[DispatchRecord[], string, boolean]> = [
       [[], 'Join Now', false],
       [[dispatchRecord({ state: 'queued' })], 'Queued', true],
-      [[dispatchRecord({ state: 'picked_up' })], 'Joining…', true],
+      [[dispatchRecord({ state: 'picked_up' })], 'Bot active', true],
       [[dispatchRecord({ state: 'unknown' })], 'Status unknown', true],
       [[dispatchRecord({ state: 'picked_up', attempts: [{ botId: 'b', provider: 'google', status: ['joined'], receivedAt: 1 }] })], 'Bot in call', true],
       [[dispatchRecord({ state: 'picked_up', attempts: [{ botId: 'b', provider: 'google', status: ['joined', 'finished'], receivedAt: 1 }] })], 'Finishing…', true],
@@ -954,7 +954,7 @@ test('Join Now updates across tabs and reloads at desktop and mobile widths', { 
       assert.equal(await mobileBody?.evaluate(element => element === document.body), true);
       assert.ok(execution);
       execution.state = 'picked_up';
-      await mobile.getByRole('button', { name: 'Joining…' }).waitFor({ timeout: 5000 });
+      await mobile.getByRole('button', { name: 'Bot active' }).waitFor({ timeout: 5000 });
       execution.attempts = [{ botId: execution.botId, provider: 'google', status: ['joined'], receivedAt: 1 }];
       await desktop.getByRole('button', { name: 'Bot in call' }).waitFor({ timeout: 5000 });
       await desktop.reload();

@@ -110,13 +110,14 @@ end
 -- Immediate jobs share the room and occurrence with active jobs, but never
 -- claim calendar instance indexes. Those indexes preserve scheduled history.
 local immediate = candidate.source == 'join-now'
+local legacyRoomOwners = cjson.decode(ARGV[5])
 local dispatches = redis.call('HVALS', KEYS[2])
 local members = {}
 for _, member in ipairs(candidate.memberInstanceKeys) do members[member] = true end
 for _, raw in ipairs(dispatches) do
   local owner = cjson.decode(raw)
   if owner.botId ~= replaces and (immediate or owner.source == 'join-now') and callActive(owner) then
-    if (candidate.roomId and owner.roomId == candidate.roomId) or owner.payload.url == candidate.payload.url then return raw end
+    if (candidate.roomId and owner.roomId == candidate.roomId) or legacyRoomOwners[owner.botId] then return raw end
     for _, member in ipairs(owner.memberInstanceKeys) do
       if members[member] then return raw end
     end
@@ -590,7 +591,13 @@ export class RedisLedger {
       ...(link ? { roomId: link.roomId } : {}),
       ...(replacesBotId ? { replacesBotId } : {})
     };
-    const raw = await this.run(ENQUEUE_SCRIPT, [JSON.stringify(candidate), replacesBotId ?? '', String(Date.now())]);
+    // Older records have no canonical room ID. Their payloads are immutable,
+    // and the script still checks whether each match is active at enqueue time.
+    const legacyRoomOwners = record.source === 'join-now' && link
+      ? Object.fromEntries((await this.listDispatches()).filter(old =>
+        !old.roomId && parseJoinLink(old.payload.url)?.roomId === link.roomId).map(old => [old.botId, true]))
+      : {};
+    const raw = await this.run(ENQUEUE_SCRIPT, [JSON.stringify(candidate), replacesBotId ?? '', String(Date.now()), JSON.stringify(legacyRoomOwners)]);
     return typeof raw === 'string' ? JSON.parse(raw) as DispatchRecord : null;
   }
 

@@ -578,7 +578,7 @@ export function joinNowStatus(group: MeetingGroup, dispatches: DispatchRecord[])
     if (statuses.includes('finished')) return { disabled: true, label: 'Finishing…', description: 'Waiting for the worker to confirm completion' };
     return statuses.includes('joined')
       ? { disabled: true, label: 'Bot in call', description: 'The bot is already in this meeting' }
-      : { disabled: true, label: 'Joining…', description: 'The bot is joining or recording this meeting' };
+      : { disabled: true, label: 'Bot active', description: 'The bot is joining or recording this meeting' };
   }
   return { disabled: false, label: 'Join Now', description: 'Send the bot to this meeting now' };
 }

@@ -682,10 +682,11 @@ test('calendar sync filters the deleted occurrence while preserving the next rec
 test('immediate and scheduled jobs share the active claim without replacing calendar history', async () => {
   const scheduled = record();
   const immediate = (): DispatchRecord => ({ ...record(randomUUID(), scheduled.memberInstanceKeys), source: 'join-now' });
-  const results = await Promise.all([ledger.enqueue(immediate()), ledger.enqueue(immediate()), ledger.enqueue(scheduled)]);
-  const first = results[0];
+  const [first, duplicate] = await Promise.all([ledger.enqueue(immediate()), ledger.enqueue(immediate())]);
   assert.ok(first);
-  assert.equal(new Set(results.map(result => result?.botId)).size, 1);
+  assert.equal(duplicate?.botId, first.botId);
+  const concurrent = await Promise.all([ledger.enqueue(immediate()), ledger.enqueue(scheduled)]);
+  assert.deepEqual(concurrent.map(result => result?.botId), [first.botId, first.botId]);
   assert.equal((await ledger.pendingPayloads()).size, 1);
   await client.lMove(config.queueName, config.workers[0].processingQueue, 'LEFT', 'RIGHT');
   await ledger.addAttempt({ botId: first.botId, provider: 'google', status: ['processing', 'joined', 'finished'] });
@@ -700,4 +701,24 @@ test('immediate and scheduled jobs share the active claim without replacing cale
   await ledger.ingestResults();
   assert.notEqual((await ledger.enqueue(immediate()))?.botId, scheduled.botId);
   assert.equal((await ledger.enqueue(scheduled))?.botId, scheduled.botId);
+});
+
+test('a scheduled job and Join Now racing from an empty queue share one execution', async () => {
+  const scheduled = record();
+  const immediate = { ...record(randomUUID(), scheduled.memberInstanceKeys), source: 'join-now' as const };
+  const [a, b] = await Promise.all([ledger.enqueue(immediate), ledger.enqueue(scheduled)]);
+  assert.ok(a);
+  assert.equal(a.botId, b?.botId);
+  assert.equal((await ledger.pendingPayloads()).size, 1);
+});
+
+test('Join Now respects a legacy active room when calendar identities differ', async () => {
+  const first = record();
+  await ledger.enqueue(first);
+  await client.hSet(key('dispatches'), first.botId, JSON.stringify(first));
+  const immediate = { ...record(), source: 'join-now' as const };
+  immediate.payload.url += '?authuser=0';
+  immediate.serializedPayload = JSON.stringify(immediate.payload);
+  assert.equal((await ledger.enqueue(immediate))?.botId, first.botId);
+  assert.equal((await ledger.pendingPayloads()).size, 1);
 });
