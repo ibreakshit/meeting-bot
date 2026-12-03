@@ -1,4 +1,4 @@
-import type { Locator, Page } from 'playwright';
+import type { Page } from 'playwright';
 
 const joinNow = /^(Join now|Jetzt teilnehmen|지금 (?:참여|참가))$/i;
 const join = /^(Ask to join(?: anyway)?|Join anyway|Teilnahme erbitten|Trotzdem teilnehmen|참여 요청|참가 요청|그래도 참여)$/i;
@@ -26,48 +26,4 @@ export function googleMeetControls(page: Page) {
     join: joinButton(join).or(joinButton(joinNow)),
     confirm: page.getByRole('dialog').getByRole('button').and(joinButton(joinNow)),
   };
-}
-
-export async function describeMeetFocus(page: Page) {
-  const focused = await page.locator(':focus').elementHandle({ timeout: 300 }).catch(() => null);
-  if (!focused) return null;
-  try {
-    const snapshot = await page.accessibility.snapshot({ root: focused, interestingOnly: false });
-    return snapshot && { role: snapshot.role, name: snapshot.name.slice(0, 120) };
-  } finally {
-    await focused.dispose();
-  }
-}
-
-export async function focusMeetControl(target: Locator, checkScreen: () => Promise<void>): Promise<void> {
-  const page = target.page();
-  for (let tabs = 0; tabs <= 30; tabs++) {
-    // Playwright resolves the role and accessible name, then compare with the actual focus.
-    if (await target.evaluateAll(elements => elements.some(element => element === document.activeElement))) return;
-    if (tabs === 30 || !(await target.isVisible())) break;
-    await checkScreen();
-    await page.keyboard.press('Tab');
-  }
-  throw new Error('Could not reach the Google Meet control by Tab');
-}
-
-export async function pressMeetControl(target: Locator, checkScreen: () => Promise<void>): Promise<void> {
-  await focusMeetControl(target, checkScreen);
-  await target.page().keyboard.press('Enter');
-}
-
-/**
- * Types the guest name. Returns false when Meet moves focus to a new prompt part way,
- * so the caller can handle the prompt and type the name again.
- */
-export async function typeMeetName(target: Locator, name: string, checkScreen: () => Promise<void>): Promise<boolean> {
-  await focusMeetControl(target, checkScreen);
-  const { keyboard } = target.page();
-  await keyboard.press('Control+A');
-  for (const character of name) {
-    if (!(await target.evaluateAll(elements => elements.some(element => element === document.activeElement)))) return false;
-    await keyboard.type(character, { delay: 45 + Math.random() * 65 });
-  }
-  if (await target.inputValue({ timeout: 500 }) !== name) throw new Error('Google Meet did not accept the guest name');
-  return true;
 }

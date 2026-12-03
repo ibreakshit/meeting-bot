@@ -189,10 +189,10 @@ for (const provider of ['google', 'microsoft', 'zoom'] as const) {
 test('Teams checkbox controls preserve already configured state across prejoin and admission', async () => {
   const page = await browser.newPage();
   try {
-    await page.setContent('<input type="checkbox" data-tid="toggle-video"><input type="checkbox" data-tid="toggle-mute">');
+    await page.setContent('<input type="checkbox" data-tid="toggle-video"><input type="checkbox" data-tid="toggle-mute" checked>');
     await configureBotCameraControls(page, 'microsoft', logger); await configureBotCameraControls(page, 'microsoft', logger);
     assert.equal(await page.locator('[data-tid="toggle-video"]').isChecked(), true);
-    assert.equal(await page.locator('[data-tid="toggle-mute"]').isChecked(), true);
+    assert.equal(await page.locator('[data-tid="toggle-mute"]').isChecked(), false);
     await page.locator('[data-tid="toggle-video"]').uncheck();
     await page.locator('[data-tid="toggle-video"]').evaluate(element => (element as HTMLInputElement).disabled = true);
     warnings.length = 0; await configureBotCameraControls(page, 'microsoft', logger);

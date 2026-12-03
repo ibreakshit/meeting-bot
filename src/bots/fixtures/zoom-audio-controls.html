@@ -1,0 +1,46 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- The footer comes from the saved Zoom web client. The panel footer supplies the guest's mute action. -->
+<body>
+  <label>Your Name <input id="input-for-name"></label>
+  <button type="button" id="join">Join</button>
+  <footer id="wc-footer" hidden>
+    <button type="button" id="audio" hidden class="footer-button-base__button join-audio-container__btn" aria-label="audio" aria-disabled="false">
+      <span class="footer-button-base__img-layer"><svg class="SvgAudioMuteDisallowed"></svg></span>
+      <span class="footer-button-base__button-label">Audio</span>
+    </button>
+    <button type="button" id="participants" hidden aria-label="open the participants list pane,[2] particpants">Participants</button>
+    <button type="button">Leave</button>
+  </footer>
+  <section id="people" hidden>
+    <div class="participants-section-container__participants-footer-bottom">
+      <button type="button" id="mute">Mute</button>
+    </div>
+  </section>
+  <script>
+    const audio = document.querySelector('#audio');
+    const icon = audio.querySelector('svg');
+    const mute = document.querySelector('#mute');
+    const people = document.querySelector('#people');
+    const participants = document.querySelector('#participants');
+    document.querySelector('#join').addEventListener('click', () => {
+      document.body.dataset.guestName = document.querySelector('#input-for-name').value;
+      document.querySelector('#wc-footer').hidden = false;
+      setTimeout(() => {
+        audio.hidden = false;
+        participants.hidden = false;
+      }, 600);
+    });
+    // The footer's no-device button tries to recover microphone access.
+    audio.addEventListener('click', () => { document.body.dataset.requestedMicrophone = 'yes'; });
+    participants.addEventListener('click', () => {
+      people.hidden = !people.hidden;
+      participants.setAttribute('aria-label', people.hidden ? 'open the participants list pane,[2] particpants' : 'close the participants list pane');
+    });
+    mute.addEventListener('click', () => {
+      document.body.dataset.muted = 'yes';
+      icon.setAttribute('class', 'SvgAudioUnmuteDisallowed');
+      mute.textContent = 'Unmute';
+    });
+  </script>
+</body>
