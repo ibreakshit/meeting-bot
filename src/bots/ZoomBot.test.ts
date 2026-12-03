@@ -28,7 +28,11 @@ const pages: Record<string, string> = {
   '/wc/123/join': `<!doctype html><body style="margin:0">${clickLog}<iframe id="webclient" src="/wc/frame" style="width:1200px;height:700px;border:0"></iframe></body>`,
   '/wc/frame': `<!doctype html><body>${clickLog}
     <div id="prompt" style="position:absolute;left:300px;top:400px"><p>Do you want people to see you in the meeting?</p>
-      <button id="continue" onclick="document.querySelector('#prompt').remove()">Continue without microphone and camera</button></div>
+      <span id="continue" role="button" tabindex="0" onkeydown="if(event.key === ' ') { event.preventDefault(); document.querySelector('#prompt').remove(); }" onclick="document.querySelector('#prompt').remove()">Continue without microphone and camera</span></div>
+    <div class="grecaptcha-badge">
+      <iframe title="reCAPTCHA" src="about:blank"></iframe>
+    </div>
+    <p>Zoom is protected by reCAPTCHA and their Privacy Policy and Terms of Service apply.</p>
     <input type="text" id="name" style="position:absolute;left:100px;top:100px;width:220px">
     <button id="join" style="position:absolute;left:800px;top:200px" onclick="
       if (document.querySelector('#prompt')) return;
@@ -93,7 +97,7 @@ test('zoom guests reach the web client with keyboard input only', { timeout: 60_
   assert.deepEqual(result.states, ['joined', 'finished']);
   assert.equal(result.guestName, 'Meeting assistant');
   const { clicks } = result;
-  assert.deepEqual(clicks.map(click => click.id).filter(id => id !== 'join'), ['cookies', 'browser', 'continue']);
+  assert.deepEqual(clicks.map(click => click.id).filter(id => id !== 'join'), ['cookies', 'browser']);
   assert.equal(clicks.filter(click => click.id === 'join').length, 1, 'join is clicked once');
   for (const click of clicks) {
     assert.equal(click.trusted, true, `${click.id} must receive a trusted click`);

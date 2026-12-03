@@ -125,7 +125,8 @@ export class ZoomBot extends BotBase {
   }
 
   private async checkJoinWall(root: Page | Frame): Promise<void> {
-    const captcha = visibleControl(root, root.locator('iframe[title*="captcha" i], input[name="captcha"]')
+    // Zoom embeds the reCAPTCHA disclosure badge on its ordinary prejoin form.
+    const captcha = visibleControl(root, root.locator('iframe[title*="captcha" i]:not(.grecaptcha-badge *), input[name="captcha"]')
       .or(root.getByText(/verify (?:that )?you are (?:a )?human|complete the captcha|로봇이 아닙니다|사람인지 확인/i)));
     if (await captcha.isVisible()) throw new UnsupportedMeetingError('Zoom requires CAPTCHA verification', null);
     const signIn = visibleControl(root, root.getByText(/sign in to join|sign in with an authorized account|only authenticated users can join|로그인해야 (?:참가|참여)|로그인하여 (?:참가|참여)|인증된 사용자만/i));
@@ -212,7 +213,8 @@ export class ZoomBot extends BotBase {
         const closing = await (await prompt.isVisible() ? prompt : dismiss).elementHandle({ timeout: 1000 });
         if (!closing) continue;
         try {
-          await pressControl(dismiss, checkWall);
+          const customButton = await dismiss.evaluate(element => !element.matches('button, a[href], input'));
+          await pressControl(dismiss, checkWall, customButton ? 'Space' : 'Enter');
           await closing.waitForElementState('hidden', { timeout: 5000 });
         } finally {
           await closing.dispose();
