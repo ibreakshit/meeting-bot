@@ -72,11 +72,11 @@ small { font-size:13px }
 .meeting-time strong { font-size:23px; font-weight:700; letter-spacing:-.6px; font-variant-numeric:tabular-nums; line-height:1.4; display:block }
 .meeting-time small { display:block; font-size:13px; margin-top:4px }
 .meeting-main { min-width:0 }
-.meeting-heading { display:flex; align-items:start; justify-content:space-between; gap:16px }
-.meeting-heading h2 { margin:0 0 9px; font-size:21px; overflow-wrap:anywhere }
-.meeting-heading .actions { margin:36px 0 0; flex-shrink:0 }
+.meeting-main > h2 { margin:0 0 9px; font-size:21px; word-break:keep-all; overflow:hidden; text-overflow:ellipsis }
+.meeting-main > .actions { margin:0 0 10px }
 .meeting-meta { display:flex; flex-wrap:wrap; gap:7px; align-items:center; margin-bottom:10px }
-.meeting-meta .badge { font-size:13px }
+.meeting-meta .badge { display:block; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.meeting-meta .badge svg { margin-right:6px }
 .meeting-decision { display:flex; align-items:center; flex-wrap:wrap; gap:9px; margin-top:4px }
 .meeting-reason { color:var(--muted); font-size:15px; margin:6px 0 0; overflow-wrap:anywhere }
 .meeting-evidence { margin:8px 0 0 }
@@ -197,8 +197,6 @@ input[type=checkbox] { width:18px; height:18px; flex-shrink:0; accent-color:#315
   .shell { padding:36px 30px 56px }
   .schedule-layout { grid-template-columns:minmax(0,1fr) 255px; gap:24px }
   .worker-panel { padding-left:24px }
-  .meeting-heading { flex-wrap:wrap; gap:2px }
-  .meeting-heading .actions { margin:0 0 12px; max-width:100% }
   .settings-grid { gap:28px }
 }
 @media(max-width:1000px) {
@@ -260,9 +258,9 @@ input[type=checkbox] { width:18px; height:18px; flex-shrink:0; accent-color:#315
   .meeting-time { padding-right:12px }
   .meeting-time strong { font-size:19px }
   .meeting-time small { font-size:11px }
-  .meeting-heading h2 { font-size:18px }
-  .meeting-heading .actions { gap:6px; margin:2px 0 10px }
-  .meeting-heading .actions button { padding:9px; font-size:12px }
+  .meeting-main > h2 { font-size:18px }
+  .meeting-main > .actions { gap:6px }
+  .meeting-main > .actions button { padding:9px 7px; font-size:12px }
   .meeting-meta { gap:6px; margin-bottom:10px }
   .meeting-meta .badge { font-size:11px; padding:3px 8px }
   .meeting-reason { font-size:13px }
@@ -599,7 +597,7 @@ export function renderScheduleRow(group: MeetingGroup, records: DispatchRecord[]
     ? (group.join ? control('Skip', overrideUrl, { mode: 'skip' }) : control('Schedule Bot', overrideUrl, { mode: 'join' }, true)) + control('Reset', overrideUrl, { mode: 'automatic' })
     : '';
   const actions = immediate || schedule ? `<div class="actions" role="group" aria-label="Actions for ${escape(title)}">${immediate}${schedule}</div>` : '';
-  return `<article class="meeting-row"><div class="meeting-time"><strong>${agendaTime(group.start, 'time')}</strong><small>${agendaTime(group.start, 'day')}</small><small>${Math.max(0, Math.round((group.end - group.start) / 60000))} min</small></div><div class="meeting-main"><div class="meeting-heading"><div><h2>${escape(title)}</h2><div class="meeting-meta"><span class="badge provider-${escape(provider || 'unknown')}">${icon(provider === 'google' ? 'googlemeet' : provider === 'microsoft' ? 'microsoftteams' : provider === 'zoom' ? 'zoom' : 'video')}${platform}</span>${calendars.map(calendar => `<span class="badge calendar-label">${escape(calendar)}</span>`).join('')}</div></div>${actions}</div><div class="meeting-decision"><span class="badge ${group.join ? 'good' : 'skip'}">${group.join ? 'Will join' : 'Will skip'}</span></div><p class="meeting-reason">${escape(meetingReasons[group.reason] || group.reason)}</p>${records.map(dispatch => dispatchDetails(dispatch, config)).join('')}<details class="meeting-evidence"><summary>Meeting details</summary><p class="muted">${when(group.start)} - ${when(group.end)}</p><div class="detail">${group.members.map(member => `<span>${escape(member.calendarSummary)} · ${escape(member.sourceStatus)}</span>`).join('')}</div>${records.length === 0 ? '<p class="muted">Pending schedule</p>' : ''}${canOverride ? '<p class="notice">Schedule Bot follows the meeting schedule and eligibility checks. Changes cannot recall or replace a claimed execution.</p>' : ''}</details></div></article>`;
+  return `<article class="meeting-row"><div class="meeting-time"><strong>${agendaTime(group.start, 'time')}</strong><small>${agendaTime(group.start, 'day')}</small><small>${Math.max(0, Math.round((group.end - group.start) / 60000))} min</small></div><div class="meeting-main"><h2>${escape(title)}</h2><div class="meeting-meta"><span class="badge provider-${escape(provider || 'unknown')}">${icon(provider === 'google' ? 'googlemeet' : provider === 'microsoft' ? 'microsoftteams' : provider === 'zoom' ? 'zoom' : 'video')}${platform}</span>${calendars.map(calendar => `<span class="badge calendar-label">${escape(calendar)}</span>`).join('')}</div>${actions}<div class="meeting-decision"><span class="badge ${group.join ? 'good' : 'skip'}">${group.join ? 'Will join' : 'Will skip'}</span></div><p class="meeting-reason">${escape(meetingReasons[group.reason] || group.reason)}</p>${records.map(dispatch => dispatchDetails(dispatch, config)).join('')}<details class="meeting-evidence"><summary>Meeting details</summary><p class="muted">${when(group.start)} - ${when(group.end)}</p><div class="detail">${group.members.map(member => `<span>${escape(member.calendarSummary)} · ${escape(member.sourceStatus)}</span>`).join('')}</div>${records.length === 0 ? '<p class="muted">Pending schedule</p>' : ''}${canOverride ? '<p class="notice">Schedule Bot follows the meeting schedule and eligibility checks. Changes cannot recall or replace a claimed execution.</p>' : ''}</details></div></article>`;
 }
 
 export function renderSchedule(state: SchedulerState, view: RuntimeView, dispatches: DispatchRecord[], config: SchedulerConfig): string {

@@ -966,3 +966,67 @@ test('Join Now updates across tabs and reloads at desktop and mobile widths', { 
     } finally { await browser.close(); }
   });
 });
+
+test('Schedule keeps title words and metadata chips intact beside Join Now states', { timeout: 30000 }, async () => {
+  const { chromium } = await import('playwright');
+  const f = fixture();
+  const titles = [
+    'Standup',
+    'Throwaway Meet for Join Now and the weekly engineering planning review',
+    '다음 주 서비스 배포 일정과 운영 준비 사항을 함께 확인하는 정기 회의',
+  ];
+  const groups = titles.map((summary, index) => {
+    const id = String(index);
+    const group = meetingGroup({ id, memberKeys: [id], join: false, reason: 'skip override', end: Date.now() + 3600000 });
+    group.members[0].event.summary = summary;
+    group.members[0].calendarSummary = 'Engineering Calendar';
+    group.members[0].link = { provider: 'google', roomId: 'meet:fixture-' + id, url: 'https://meet.google.com/abc-defg-hij' };
+    return group;
+  });
+  const view = f.deps.runtime.view;
+  f.deps.runtime.view = () => ({ ...view(), groups });
+  f.deps.ledger.listDispatches = async () => [
+    dispatchRecord({ source: 'join-now', roomId: 'meet:fixture-1', memberInstanceKeys: ['1'], state: 'picked_up' }),
+    dispatchRecord({ source: 'join-now', roomId: 'meet:fixture-2', memberInstanceKeys: ['2'], state: 'picked_up',
+      attempts: [{ botId: 'b', provider: 'google', status: ['joined'], receivedAt: Date.now() }] }),
+  ];
+  await server(f, async url => {
+    f.deps.config.baseUrls.push(url);
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.context().addCookies([{ name: 'scheduler_session', value: cookie(f).split('=')[1], url }]);
+      const browserErrors: string[] = [];
+      page.on('pageerror', error => browserErrors.push(error.message));
+      for (const [name, width] of [['desktop', 1280], ['mobile', 390], ['narrow-mobile', 320]] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.equal((await page.goto(url))?.status(), 200);
+        for (const [index, title] of titles.entries()) {
+          const row = page.locator('.meeting-row').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+          const status = row.getByRole('button', { name: ['Join Now', 'Bot active', 'Bot in call'][index], exact: true });
+          assert.equal(await status.isDisabled(), index !== 0);
+          const splitWords = await row.locator('h2, .meeting-meta .badge').evaluateAll(elements => elements.flatMap(element => {
+            const range = document.createRange();
+            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+            const broken: string[] = [];
+            while (walker.nextNode()) {
+              const node = walker.currentNode;
+              const pattern = element.matches('h2') ? /\S+/gu : /.+/gu;
+              for (const match of (node.textContent || '').matchAll(pattern)) {
+                range.setStart(node, match.index);
+                range.setEnd(node, match.index + match[0].length);
+                if (new Set(Array.from(range.getClientRects(), rect => rect.top)).size > 1) broken.push(match[0]);
+              }
+            }
+            return broken;
+          }));
+          assert.deepEqual(splitWords, [], name + ' splits title words or metadata chips');
+        }
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        const screenshots = process.env.SCHEDULE_SCREENSHOT_DIR;
+        if (screenshots) await page.locator('.agenda-content').screenshot({ path: join(screenshots, name + '-schedule-row.png') });
+      }
+      assert.deepEqual(browserErrors, []);
+    } finally { await browser.close(); }
+  });
+});
