@@ -170,10 +170,27 @@ class NamedSpeakerTests(unittest.TestCase):
                     for name, start, end in [('Jiho', 0, 6), ('Jiho', 2, 5), ('Benjamin', 3, 4),
                                              ('Dial-in', 8, 15), ('Benjamin', 16, 20), ('Jiho', 16, 20)]]
         mapping = map_speakers(diarization, observed)
-        self.assertEqual(mapping, {'SPEAKER_00': {'name': 'Jiho', 'confidence': .75},
-                                   'SPEAKER_01': {'name': 'Dial-in', 'confidence': .875}})
+        self.assertEqual(mapping, {'SPEAKER_00': {'name': 'Jiho', 'confidence': .7812},
+                                   'SPEAKER_01': {'name': 'Dial-in', 'confidence': .9062}})
         self.assertEqual(map_speakers([], observed), {})
         self.assertEqual(map_speakers(diarization, []), {})
+
+    def test_short_speaker_is_named_after_padding_and_merging_talking_intervals(self):
+        from whisperx_runner import map_speakers
+        diarization = [{'speaker': 'SPEAKER_01', 'start': 0, 'end': 2}]
+        observed = [{'name': 'Josh Bunyan', 'start': 0.25, 'end': 0.75},
+                    {'name': 'Josh Bunyan', 'start': 1, 'end': 1.5}]
+
+        self.assertEqual(map_speakers(diarization, observed),
+                         {'SPEAKER_01': {'name': 'Josh Bunyan', 'confidence': 0.875}})
+
+    def test_diarized_speaker_with_two_distinct_voices_stays_unnamed(self):
+        from whisperx_runner import map_speakers
+        diarization = [{'speaker': 'SPEAKER_01', 'start': 0, 'end': 4}]
+        observed = [{'name': 'Josh Bunyan', 'start': 0, 'end': 2.4},
+                    {'name': 'Jiho', 'start': 2.4, 'end': 4}]
+
+        self.assertEqual(map_speakers(diarization, observed), {})
 
     def test_duplicate_assignments_are_removed(self):
         from whisperx_runner import map_speakers

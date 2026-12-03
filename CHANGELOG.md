@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - N/A
 
 ### Fixed
+- Allow a quarter second on either side of Google Meet's talking indicator to recover speaker names on short turns.
 - Route the production WhisperX stages to the m5 GPU host from uvm.
 - Record the Google Meet stage while the People panel remains open for participant detection.
 
