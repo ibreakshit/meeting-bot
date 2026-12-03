@@ -159,3 +159,41 @@ class RoundedAlignmentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'outside'):
                 realign('audio', root / 'segments.json', root / 'saved.json', root / 'out', engine)
             self.assertFalse((root / 'out/result.json').exists())
+
+
+class NamedSpeakerTests(unittest.TestCase):
+    def test_overlap_silence_unmatched_and_phone_dial_in(self):
+        from whisperx_runner import map_speakers
+        diarization = [{'speaker': f'SPEAKER_{i:02}', 'start': start, 'end': end}
+                       for i, (start, end) in enumerate([(0, 8), (8, 16), (16, 24), (24, 32)])]
+        observed = [{'name': name, 'start': start, 'end': end}
+                    for name, start, end in [('Jiho', 0, 6), ('Jiho', 2, 5), ('Benjamin', 3, 4),
+                                             ('Dial-in', 8, 15), ('Benjamin', 16, 20), ('Jiho', 16, 20)]]
+        mapping = map_speakers(diarization, observed)
+        self.assertEqual(mapping, {'SPEAKER_00': {'name': 'Jiho', 'confidence': .75},
+                                   'SPEAKER_01': {'name': 'Dial-in', 'confidence': .875}})
+        self.assertEqual(map_speakers([], observed), {})
+        self.assertEqual(map_speakers(diarization, []), {})
+
+    def test_duplicate_assignments_are_removed(self):
+        from whisperx_runner import map_speakers
+        self.assertEqual(map_speakers([{'speaker': 'A', 'start': 0, 'end': 5},
+                                       {'speaker': 'B', 'start': 5, 'end': 10}],
+                                      [{'name': 'Jiho', 'start': 0, 'end': 10}]), {})
+
+    def test_prompt_and_names_are_saved_while_original_labels_remain(self):
+        engine = RunnerTests().engine()
+        engine.assign.side_effect = lambda intervals, result: {
+            **result, 'segments': [{**result['segments'][0], 'speaker': 'SPEAKER_00'}]}
+        context = {'hint': {'text': 'Jiho, PolarPulse', 'method': 'gemma'},
+                   'timeline': {'names': ['Jiho'], 'intervals': [{'name': 'Jiho', 'start': 0, 'end': 1}]}}
+        with tempfile.TemporaryDirectory() as directory:
+            transcribe('audio.wav', directory, engine, context)
+            base = Path(directory)
+            engine.transcribe.assert_called_once_with('audio.wav', initial_prompt='Jiho, PolarPulse')
+            display = json.loads((base / 'display.json').read_text())['segments'][0]
+            self.assertEqual((display['speaker'], display['speakerName']), ('SPEAKER_00', 'Jiho'))
+            self.assertEqual(engine.write.call_args.args[0]['segments'][0]['speaker'], 'Jiho (SPEAKER_00)')
+            audit = json.loads((base / 'meeting-context.json').read_text())
+            self.assertEqual(audit['hint'], context['hint'])
+            self.assertEqual(audit['speakerMapping']['SPEAKER_00'], {'name': 'Jiho', 'confidence': 1})

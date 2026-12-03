@@ -6,7 +6,7 @@ The November 4 release (`transcription-15e8c95-20261104T120631Z`) ran `whisperx_
 
 m5 now has a private runtime at `~/.local/opt/meeting-bot-transcription`. It uses the deployed WhisperX fork at `eeb17beef108f19e077a03e4cb1fbcc7750c9ab4`, its Python 3.13 environment and cached models, CrispASR `0.8.49+vulkan`, and [NeMo-Speech.cpp 0.3.0](https://github.com/NVIDIA/NeMo-Speech.cpp/releases/tag/v0.3.0). The upstream x86-64 Vulkan archive passed its published SHA-256 check (`2a8b2ca4610b6ea5d659ba10794526f6e5a77fb1623d52c35272a9fd1f74abac`). The m5 runner is a copy of the live release's `scripts/transcription/whisperx_runner.py`.
 
-uvm's `95-whisperx-m5.conf` sets `TRANSCRIPTION_PYTHON` to the installed `whisperx_m5.sh` adapter. The adapter stages the recording and, for realignment, the segment and diarization JSON via the existing pinned SSH route. m5 runs the original WhisperX entry point with its loopback Whisper endpoint and existing Vulkan device. The runner returns the same artifacts over SSH. The production service on uvm still owns queue processing, RustFS downloads and uploads, and Gemma requests. Only `meeting-bot-transcription.service` was restarted.
+uvm's `95-whisperx-m5.conf` originally set `TRANSCRIPTION_PYTHON` to the installed `whisperx_m5.sh` adapter. The adapter in the meeting context release stages the release's runner, the recording, and optional prompt context via the existing pinned SSH route. Realignment also stages segment and diarization JSON. m5 uses the same installed WhisperX, loopback Whisper endpoint, and Vulkan runtime. The production service on uvm owns queue processing, RustFS downloads and uploads, and Gemma requests.
 
 ## Verification
 

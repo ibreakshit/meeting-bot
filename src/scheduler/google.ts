@@ -6,7 +6,7 @@ const calendarScopes = [
   'https://www.googleapis.com/auth/calendar.events.readonly',
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
 ];
-const eventFields = 'nextPageToken,timeZone,items(id,iCalUID,status,summary,description,location,hangoutLink,updated,conferenceData(entryPoints(entryPointType,uri)),start,end,originalStartTime,attendees(email,self,resource,responseStatus),attendeesOmitted,organizer(email,self))';
+const eventFields = 'nextPageToken,timeZone,items(id,iCalUID,status,summary,description,location,hangoutLink,updated,conferenceData(entryPoints(entryPointType,uri)),start,end,originalStartTime,attendees(email,displayName,self,resource,responseStatus),attendeesOmitted,organizer(email,displayName,self))';
 type RequestFunction = (account: Account, path: string, params: Record<string, unknown>) => Promise<unknown>;
 
 export class GooglePollError extends Error {

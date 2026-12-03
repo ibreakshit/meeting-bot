@@ -120,7 +120,9 @@ function render(view) {
     // Keep source segments intact for correction offsets; only group their display.
     if (!paragraph || !segment.speaker || segment.speaker !== previousSpeaker) {
       const section = document.createElement('section'); section.className = 'transcript-turn';
-      const heading = document.createElement('h3'); heading.textContent = (segment.speaker || 'Speaker unavailable') + ' · ' + timestamp(segment.start); section.append(heading);
+      const heading = document.createElement('h3'); heading.textContent = (segment.speakerName || segment.speaker || 'Speaker unavailable') + ' · ' + timestamp(segment.start);
+      if (segment.speakerName && segment.speaker) heading.title = segment.speaker;
+      section.append(heading);
       paragraph = document.createElement('p'); section.append(paragraph); fragment.append(section);
       previousText = '';
     }

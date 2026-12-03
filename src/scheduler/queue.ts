@@ -380,7 +380,7 @@ export class RedisLedger {
     for (const record of await this.listDispatches()) {
       const r = record.recording;
       if (!r || r.locationConflict || r.storage?.provider !== 's3' || !r.storage.bucket || r.storage.bucket !== this.config.s3?.bucket || !r.storage.key) continue;
-      try { await this.transcripts.ensureJob({ botId: record.botId, recordingId: r.recordingId, bucket: r.storage.bucket, key: r.storage.key }); }
+      try { await this.transcripts.ensureJob({ botId: record.botId, recordingId: r.recordingId, bucket: r.storage.bucket, key: r.storage.key, calendarContext: record.calendarContext }); }
       catch (error) { if (!(error instanceof Error) || !/not eligible/.test(error.message)) throw error; }
     }
   }
@@ -405,6 +405,7 @@ export class RedisLedger {
       memberInstanceKeys: [...new Set(record.memberInstanceKeys)], pushedAt: record.pushedAt,
       scheduledStart: record.scheduledStart, scheduledEnd: record.scheduledEnd, state: 'queued',
       ...(record.meetingTitle?.trim() ? { meetingTitle: record.meetingTitle.trim() } : {}),
+      ...(record.calendarContext ? { calendarContext: record.calendarContext } : {}),
       ...(record.source ? { source: record.source } : {}),
       ...(link ? { roomId: link.roomId } : {}),
       ...(replacesBotId ? { replacesBotId } : {})

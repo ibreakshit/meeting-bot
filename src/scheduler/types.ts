@@ -1,9 +1,10 @@
+import type { CalendarContext } from '../lib/meetingContext';
 import type { MeetingJoinRedisParams } from '../app/common';
 
 export type Provider = 'google' | 'zoom' | 'microsoft';
 export type JobPayload = MeetingJoinRedisParams;
 export type EventTime = { date?: string; dateTime?: string; timeZone?: string };
-export type Attendee = { email?: string; self?: boolean; resource?: boolean; responseStatus?: string };
+export type Attendee = { email?: string; displayName?: string; self?: boolean; resource?: boolean; responseStatus?: string };
 
 export interface CalendarEvent {
   id: string;
@@ -20,7 +21,7 @@ export interface CalendarEvent {
   originalStartTime?: EventTime;
   attendees?: Attendee[];
   attendeesOmitted?: boolean;
-  organizer?: { email?: string; self?: boolean };
+  organizer?: { email?: string; displayName?: string; self?: boolean };
 }
 
 export interface Account {
@@ -169,6 +170,7 @@ export interface Outcome {
 export interface DispatchRecord {
   botId: string;
   meetingTitle?: string;
+  calendarContext?: CalendarContext;
   source?: 'manual';
   roomId?: string;
   payload: JobPayload;

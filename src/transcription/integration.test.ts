@@ -43,10 +43,12 @@ for (const retainWarning of [false, true]) test(`duplicate completion and correc
       const config = { queueName: 'fixture', resultList: 'results', failureList: 'failures', workers: [], transcriptionEnabled: true, s3: { bucket: 'private' } };
       const ledger = new RedisLedger(connection, config); await ledger.initialize();
       const payload = { botId: 'b', provider: 'google' as const, url: 'https://meet.google.com/abc-defg-hij', name: 'Fixture', timezone: 'UTC', teamId: 't', userId: 'u', bearerToken: 'fixture' };
-      await ledger.enqueue({ botId: 'b', payload, serializedPayload: JSON.stringify(payload), memberInstanceKeys: ['fixture'], pushedAt: Date.now(), scheduledStart: Date.now(), scheduledEnd: Date.now() + 60000, state: 'queued' });
+      const calendarContext = { title: 'Project discussion', attendees: [{ displayName: 'Robin Park' }] };
+      await ledger.enqueue({ botId: 'b', payload, serializedPayload: JSON.stringify(payload), calendarContext, memberInstanceKeys: ['fixture'], pushedAt: Date.now(), scheduledStart: Date.now(), scheduledEnd: Date.now() + 60000, state: 'queued' });
       const completion = { recordingId: 'r', status: 'completed', timestamp: new Date().toISOString(), metadata: { botId: 'b', storage: { provider: 's3', bucket: 'private', key: 'recording.webm' } } };
       await connection.rPush('results', [JSON.stringify(completion), JSON.stringify(completion)]); await ledger.ingestResults(); await ledger.addRecording(completion);
       const queue = new TranscriptQueue(connection, 'fixture', 'private'); const claim = await queue.claim('worker'); assert.ok(claim);
+      assert.deepEqual(claim.source.calendarContext, calendarContext);
       const s3 = new S3Client({ endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, region: 'test', forcePathStyle: true, requestChecksumCalculation: 'WHEN_REQUIRED', credentials: { accessKeyId: 'fixture', secretAccessKey: 'fixture' } });
       const storage = new TranscriptStorage(s3, 'private'); let rawRuns = 0, alignRuns = 0;
       async function artifacts(directory: string, text: string, corrections: unknown[] = []): Promise<RawTranscriptArtifacts> {
@@ -56,8 +58,14 @@ for (const retainWarning of [false, true]) test(`duplicate completion and correc
         for (const [name, path] of Object.entries(paths)) await writeFile(path, name === 'display' ? JSON.stringify({ language: 'en', segments: [segment], corrections }) : name === 'json' ? JSON.stringify({ language: 'en', segments: [segment], word_segments: segment.words }) : name === 'diarization' ? '[{"start":0,"end":1,"speaker":"SPEAKER_00"}]' : text);
         return { ...paths, language: 'en', warnings: [] };
       }
-      const dependencies = { queue, storage, config: { ...loadTranscriptionConfig(), correctionEnabled: true }, countTokens: async () => 100,
-        whisperx: async (input: { outputDirectory: string }) => { rawRuns++; return { ...await artifacts(input.outputDirectory, 'gloomit'), warnings: retainWarning ? ['GPU FALLBACK WARNING: fixture CPU backend'] : [] }; },
+      const dependencies = { queue, storage, config: { ...loadTranscriptionConfig(), correctionEnabled: true, gemmaUrl: 'http://127.0.0.1:1/v1' }, countTokens: async () => 100,
+        whisperx: async (input: { outputDirectory: string; meetingContextPath?: string }) => {
+          rawRuns++;
+          assert.ok(input.meetingContextPath);
+          const { hint } = JSON.parse(await readFile(input.meetingContextPath, 'utf8'));
+          assert.deepEqual(hint, { text: 'Robin Park, Project discussion', method: 'fallback' });
+          return { ...await artifacts(input.outputDirectory, 'gloomit'), warnings: retainWarning ? ['GPU FALLBACK WARNING: fixture CPU backend'] : [] };
+        },
         realign: async (input: { outputDirectory: string; correctedSegmentsPath: string }) => { alignRuns++; const display = JSON.parse(await readFile(input.correctedSegmentsPath, 'utf8')); return artifacts(input.outputDirectory, display.segments[0].text, display.corrections); },
         correction: async () => { const published = await queue.get(claim.jobId); assert.equal(published?.originalState, 'ready'); throw new Error('Gemma disabled for fixture'); }
       };

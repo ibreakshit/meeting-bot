@@ -6,9 +6,9 @@ import type { TranscriptionConfig } from './config';
 
 export interface RawTranscriptArtifacts {
   json: string; display: string; txt: string; srt: string; vtt: string; diarization: string;
-  runtime?: string; language: string; warnings: string[];
+  runtime?: string; meetingContext?: string; language: string; warnings: string[];
 }
-interface RunnerInput { audioPath: string; outputDirectory: string; signal: AbortSignal }
+interface RunnerInput { audioPath: string; outputDirectory: string; signal: AbortSignal; meetingContextPath?: string }
 async function runnerEnvironment(config: TranscriptionConfig): Promise<NodeJS.ProcessEnv> {
   const venv = dirname(dirname(config.python));
   const libraries = [join(venv, 'lib/ffmpeg')];
@@ -27,7 +27,8 @@ async function run(input: RunnerInput, args: string[], config: TranscriptionConf
   input.signal.throwIfAborted();
   const env = await runnerEnvironment(config);
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(config.python, [config.runner, ...args, '--audio', input.audioPath, '--output-dir', input.outputDirectory], {
+    const contextArgs = input.meetingContextPath ? ['--meeting-context', input.meetingContextPath] : [];
+    const child = spawn(config.python, [config.runner, ...args, ...contextArgs, '--audio', input.audioPath, '--output-dir', input.outputDirectory], {
       env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe']
     });
     let diagnostics = '';
@@ -65,7 +66,12 @@ async function run(input: RunnerInput, args: string[], config: TranscriptionConf
   return { ...paths, runtime: join(input.outputDirectory, 'result.json'), language: metadata.language, warnings: metadata.warnings };
 }
 export function runWhisperX(input: RunnerInput, config = loadTranscriptionConfig()): Promise<RawTranscriptArtifacts> {
-  return run(input, ['transcribe'], config);
+  return run(input, ['transcribe'], config).then(async artifacts => {
+    if (!input.meetingContextPath) return artifacts;
+    const meetingContext = join(input.outputDirectory, 'meeting-context.json');
+    await access(meetingContext);
+    return { ...artifacts, meetingContext };
+  });
 }
 export function realignTranscript(input: RunnerInput & { correctedSegmentsPath: string; diarizationPath: string }, config = loadTranscriptionConfig()): Promise<RawTranscriptArtifacts> {
   return run(input, ['realign', '--segments', input.correctedSegmentsPath, '--diarization', input.diarizationPath], config);

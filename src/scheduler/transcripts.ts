@@ -18,7 +18,8 @@ function validateDisplay(value: unknown): { segments: TranscriptSegment[]; corre
     if (!segment || typeof segment.id !== 'string' || ids.has(segment.id) || typeof segment.text !== 'string' || !Array.isArray(segment.words)) throw new Error('Invalid transcript segment');
     ids.add(segment.id);
     const timing = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-    return { id: segment.id, text: segment.text, start: timing(segment.start), end: timing(segment.end), speaker: typeof segment.speaker === 'string' ? segment.speaker : undefined, words: [] };
+    return { id: segment.id, text: segment.text, start: timing(segment.start), end: timing(segment.end), speaker: typeof segment.speaker === 'string' ? segment.speaker : undefined,
+      speakerName: typeof segment.speakerName === 'string' ? segment.speakerName : undefined, words: [] };
   });
   const corrections = (display.corrections || []).map(patch => {
     const range = patch.correctedRange;

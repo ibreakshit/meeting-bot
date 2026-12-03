@@ -20,6 +20,7 @@ import { getRecordingMimeTypesForExtension } from '../lib/recording';
 import { getGoogleMeetDisplayName } from '../util/googleMeetDisplayName';
 import { humanClick } from '../lib/humanCursor';
 import { describeMeetFocus, googleMeetControls, pressMeetControl, typeMeetName } from './googleMeetKeyboard';
+import { trackMeetParticipants } from './googleMeetParticipants';
 
 const KNOCK_INTERVAL_MS = 60_000;
 // The in-call leave button in each Meet language the bot's browsers use. Guests in the
@@ -550,7 +551,7 @@ export class GoogleMeetBot extends MeetBotBase {
     const dismissingPrompts = this.dismissPostJoinPrompts();
 
     this._logger.info('Begin recording...');
-    await this.recordMeetingPage({ teamId, eventId, userId, botId, uploader });
+    await this.recordMeetingPage({ teamId, eventId, userId, botId, uploader, displayName });
     await dismissingPrompts;
 
     pushState('finished');
@@ -657,12 +658,19 @@ export class GoogleMeetBot extends MeetBotBase {
   }
 
   private async recordMeetingPage(
-    { teamId, userId, eventId, botId, uploader }: 
-    { teamId: string, userId: string, eventId?: string, botId?: string, uploader: IUploader }
+    { teamId, userId, eventId, botId, uploader, displayName }:
+    { teamId: string, userId: string, eventId?: string, botId?: string, uploader: IUploader, displayName: string }
   ): Promise<void> {
     const duration = config.maxRecordingDuration * 60 * 1000;
     const inactivityLimit = config.inactivityLimit * 60 * 1000;
     const loneParticipantExitDelayMs = config.loneParticipantExitDelaySeconds * 1000;
+    let finishParticipantCapture: ReturnType<typeof trackMeetParticipants> | undefined;
+    const saveParticipants = (end?: number) => {
+      if (!finishParticipantCapture) return;
+      const timeline = finishParticipantCapture(end);
+      finishParticipantCapture = undefined;
+      if (timeline.names.length) uploader.setParticipantTimeline?.(timeline);
+    };
 
     // Capture and send the browser console logs to Node.js context
     this.page?.on('console', async msg => {
@@ -680,12 +688,13 @@ export class GoogleMeetBot extends MeetBotBase {
       await uploader.saveDataToTempFile(buffer);
     });
 
-    await this.page.exposeFunction('screenAppMeetEnd', (slightlySecretId: string, recordedDurationSeconds?: number) => {
+    await this.page.exposeFunction('screenAppMeetEnd', (slightlySecretId: string, recordedDurationSeconds?: number, elapsedSeconds?: number) => {
       if (slightlySecretId !== this.slightlySecretId) return;
       try {
         if (typeof recordedDurationSeconds === 'number') {
           uploader.setRecordingDuration(recordedDurationSeconds);
         }
+        saveParticipants(elapsedSeconds);
         this._logger.info('Attempt to end meeting early...');
         waitingPromise.resolveEarly();
       } catch (error) {
@@ -696,7 +705,7 @@ export class GoogleMeetBot extends MeetBotBase {
     const { mimeTypes } = getRecordingMimeTypesForExtension(config.uploaderFileExtension);
 
     // Inject the MediaRecorder code into the browser context using page.evaluate
-    await this.page.evaluate(
+    const participantClockStart = await this.page.evaluate(
       async ({ teamId, duration, inactivityLimit, loneParticipantExitDelayMs, userId, slightlySecretId, activateInactivityDetectionAfter, activateInactivityDetectionAfterMinutes, mimeTypes, leaveCallSelector }:
       { teamId:string, userId: string, duration: number, inactivityLimit: number, loneParticipantExitDelayMs: number, slightlySecretId: string, activateInactivityDetectionAfter: string, activateInactivityDetectionAfterMinutes: number, mimeTypes: string[], leaveCallSelector: string }) => {
         let timeoutId: NodeJS.Timeout;
@@ -777,6 +786,7 @@ export class GoogleMeetBot extends MeetBotBase {
           const chunkDuration = 2000;
           mediaRecorder.start(chunkDuration);
           const recordingStartedAt = Date.now();
+          const participantClockStart = performance.timeOrigin + performance.now();
           const initialAloneGraceMs = activateInactivityDetectionAfterMinutes * 60 * 1000;
 
           let dismissModalsInterval: NodeJS.Timeout;
@@ -786,6 +796,7 @@ export class GoogleMeetBot extends MeetBotBase {
             if (isStoppingRecording) return;
             isStoppingRecording = true;
             const recordedDurationSeconds = Math.max(1, Math.round((Date.now() - recordingStartedAt) / 1000));
+            const elapsedSeconds = (performance.timeOrigin + performance.now() - participantClockStart) / 1000;
 
             try {
               await new Promise<void>((resolve) => {
@@ -826,7 +837,8 @@ export class GoogleMeetBot extends MeetBotBase {
               }
 
               // Begin browser cleanup
-              (window as unknown as { screenAppMeetEnd(id: string, duration: number): void }).screenAppMeetEnd(slightlySecretId, recordedDurationSeconds);
+              (window as unknown as { screenAppMeetEnd(id: string, duration: number, elapsed: number): void })
+                .screenAppMeetEnd(slightlySecretId, recordedDurationSeconds, elapsedSeconds);
             }
           };
 
@@ -1255,10 +1267,11 @@ export class GoogleMeetBot extends MeetBotBase {
           timeoutId = setTimeout(async () => {
             stopTheRecording();
           }, duration);
+          return participantClockStart;
         }
 
         // Start the recording
-        await startRecording();
+        return startRecording();
       },
       { 
         teamId,
@@ -1277,8 +1290,12 @@ export class GoogleMeetBot extends MeetBotBase {
     this._logger.info('Waiting for recording duration', config.maxRecordingDuration, 'minutes...');
     const processingTime = 0.2 * 60 * 1000;
     const waitingPromise: WaitPromise = getWaitingPromise(processingTime + duration);
+    if (participantClockStart !== undefined && uploader.setParticipantTimeline) {
+      finishParticipantCapture = trackMeetParticipants(this.page, displayName, participantClockStart, this._logger);
+    }
 
     waitingPromise.promise.then(async () => {
+      saveParticipants();
       const context = this.page.context();
       // For an external CDP browser (the chrome-cdp sidecar), browser.close() only
       // disconnects Playwright — it leaves the Meet tab open, so the bot stays in
