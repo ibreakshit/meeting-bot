@@ -436,7 +436,8 @@ document.addEventListener('click', async event => {
       row.replaceWith(updated);
       const buttons = [...updated.querySelectorAll('button[data-url]')];
       if (document.activeElement === document.body) {
-        (buttons.find(control => control.dataset.body === button.dataset.body) || buttons[0]).focus({ preventScroll: true });
+        const nextControl = buttons.find(control => control.dataset.body === button.dataset.body) || buttons[0] || updated.querySelector('summary');
+        nextControl.focus({ preventScroll: true });
       }
       document.getElementById('feedback').textContent = '';
     }
@@ -543,13 +544,12 @@ export function renderScheduleRow(group: MeetingGroup, records: DispatchRecord[]
   const calendars = [...new Set(group.members.map(member => member.calendarSummary))];
   const overrideUrl = `${basePath}/groups/${encodeURIComponent(group.id)}/override`;
   const ended = group.end > 0 && group.end <= Date.now();
-  const keepBoth = ended || records.some(dispatch => dispatch.state === 'picked_up' || dispatch.state === 'completed');
-  const actions = [
-    keepBoth || !group.join ? control('Schedule Bot', overrideUrl, { mode: 'join' }, true) : '',
-    keepBoth || group.join ? control('Skip', overrideUrl, { mode: 'skip' }) : '',
-    control('Reset', overrideUrl, { mode: 'automatic' }),
-  ].join('');
-  return `<article class="meeting-row"><div class="meeting-time"><strong>${agendaTime(group.start, 'time')}</strong><small>${agendaTime(group.start, 'day')}</small><small>${Math.max(0, Math.round((group.end - group.start) / 60000))} min</small></div><div class="meeting-main"><div class="meeting-heading"><div><h2>${escape(title)}</h2><div class="meeting-meta"><span class="badge provider-${escape(provider || 'unknown')}">${icon(provider === 'google' ? 'googlemeet' : provider === 'microsoft' ? 'microsoftteams' : provider === 'zoom' ? 'zoom' : 'video')}${platform}</span>${calendars.map(calendar => `<span class="badge calendar-label">${escape(calendar)}</span>`).join('')}</div></div><div class="actions" role="group" aria-label="Actions for ${escape(title)}">${actions}</div></div><div class="meeting-decision"><span class="badge ${group.join ? 'good' : 'skip'}">${group.join ? 'Will join' : 'Will skip'}</span></div><p class="meeting-reason">${escape(meetingReasons[group.reason] || group.reason)}</p>${records.map(dispatch => dispatchDetails(dispatch, config)).join('')}<details class="meeting-evidence"><summary>Meeting details</summary><p class="muted">${when(group.start)} - ${when(group.end)}</p><div class="detail">${group.members.map(member => `<span>${escape(member.calendarSummary)} · ${escape(member.sourceStatus)}</span>`).join('')}</div>${records.length === 0 ? '<p class="muted">Pending schedule</p>' : ''}<p class="notice">Schedule Bot follows the meeting schedule and eligibility checks. Changes cannot recall or replace a claimed execution.</p></details></div></article>`;
+  const pickedUp = records.some(dispatch => dispatch.state === 'picked_up' || dispatch.state === 'completed' || dispatch.firstObservedAt !== undefined);
+  const canOverride = !ended && !pickedUp;
+  const actions = canOverride
+    ? `<div class="actions" role="group" aria-label="Actions for ${escape(title)}">${group.join ? control('Skip', overrideUrl, { mode: 'skip' }) : control('Schedule Bot', overrideUrl, { mode: 'join' }, true)}${control('Reset', overrideUrl, { mode: 'automatic' })}</div>`
+    : '';
+  return `<article class="meeting-row"><div class="meeting-time"><strong>${agendaTime(group.start, 'time')}</strong><small>${agendaTime(group.start, 'day')}</small><small>${Math.max(0, Math.round((group.end - group.start) / 60000))} min</small></div><div class="meeting-main"><div class="meeting-heading"><div><h2>${escape(title)}</h2><div class="meeting-meta"><span class="badge provider-${escape(provider || 'unknown')}">${icon(provider === 'google' ? 'googlemeet' : provider === 'microsoft' ? 'microsoftteams' : provider === 'zoom' ? 'zoom' : 'video')}${platform}</span>${calendars.map(calendar => `<span class="badge calendar-label">${escape(calendar)}</span>`).join('')}</div></div>${actions}</div><div class="meeting-decision"><span class="badge ${group.join ? 'good' : 'skip'}">${group.join ? 'Will join' : 'Will skip'}</span></div><p class="meeting-reason">${escape(meetingReasons[group.reason] || group.reason)}</p>${records.map(dispatch => dispatchDetails(dispatch, config)).join('')}<details class="meeting-evidence"><summary>Meeting details</summary><p class="muted">${when(group.start)} - ${when(group.end)}</p><div class="detail">${group.members.map(member => `<span>${escape(member.calendarSummary)} · ${escape(member.sourceStatus)}</span>`).join('')}</div>${records.length === 0 ? '<p class="muted">Pending schedule</p>' : ''}${canOverride ? '<p class="notice">Schedule Bot follows the meeting schedule and eligibility checks. Changes cannot recall or replace a claimed execution.</p>' : ''}</details></div></article>`;
 }
 
 export function renderSchedule(state: SchedulerState, view: RuntimeView, dispatches: DispatchRecord[], config: SchedulerConfig): string {
