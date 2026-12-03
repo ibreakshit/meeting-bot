@@ -489,3 +489,192 @@ test('scheduler process exit after Redis commit retains the dispatch for replay'
   assert.deepEqual([...await ledger.pendingPayloads()], [job.serializedPayload]);
   assert.equal((await ledger.listDispatches()).length, 1);
 });
+
+test('History deletion persists a retry marker, erases evidence and suppresses a calendar redispatch', async () => {
+  const meeting = record();
+  const neighbor = record();
+  await ledger.enqueue(meeting);
+  await ledger.enqueue(neighbor);
+  await client.lPop(config.queueName);
+  await client.lPop(config.queueName);
+  const ownResult = completion(meeting.botId);
+  const otherResult = completion(neighbor.botId, {
+    metadata: { botId: neighbor.botId, storage: { provider: 's3', bucket: 'fixture', key: 'recording.webm.other' } }
+  });
+  await pushResult(ownResult);
+  await pushResult(otherResult);
+  await ledger.ingestResults();
+  await ledger.addRecording(ownResult);
+  await ledger.addAttempt({ botId: meeting.botId, provider: 'google', status: ['finished'] });
+  await ledger.addLog({ botId: meeting.botId, provider: 'google', category: 'RecordingProcessing', subCategory: 'uploading', level: 'info', message: 'fixture details' });
+
+  const calls: string[] = [];
+  const remove = Reflect.get(ledger, 'deleteMeeting')?.bind(ledger);
+  assert.equal(typeof remove, 'function');
+  await assert.rejects(remove(meeting.botId, async () => {
+    calls.push('recording removed');
+    throw new Error('storage interrupted');
+  }), /retry/i);
+  assert.ok((await ledger.history()).find(item => item.botId === meeting.botId && Reflect.get(item, 'deleting')));
+  await remove(meeting.botId, async (item: DispatchRecord) => { calls.push(item.recording?.storage?.key || 'missing key'); });
+  assert.deepEqual(calls, ['recording removed', 'recording.webm']);
+  assert.deepEqual((await ledger.history()).map(item => item.botId), [neighbor.botId]);
+  assert.deepEqual((await ledger.listDispatches()).map(item => item.botId), [neighbor.botId]);
+  assert.deepEqual(Object.values(await client.hGetAll(key('evidence'))).map(value => JSON.parse(value).metadata.botId), [neighbor.botId]);
+  await pushResult(ownResult);
+  await ledger.ingestResults();
+  await ledger.addRecording(ownResult);
+  assert.equal((await ledger.diagnostics()).length, 0);
+  assert.equal(await ledger.enqueue(record(randomUUID(), meeting.memberInstanceKeys)), null);
+  assert.equal((await ledger.pendingPayloads()).size, 0);
+});
+
+test('History deletion refuses encoding, uploading and queued transcription without touching data', async () => {
+  const { TranscriptQueue } = await import('../transcription/queue');
+  const meeting = record();
+  await ledger.enqueue(meeting);
+  await client.lMove(config.queueName, config.workers[0].processingQueue, 'LEFT', 'RIGHT');
+  const remove = Reflect.get(ledger, 'deleteMeeting')?.bind(ledger);
+  assert.equal(typeof remove, 'function');
+  const erase = async () => { assert.fail('must not touch storage'); };
+  for (const subCategory of ['encoding', 'uploading']) {
+    await ledger.addLog({ botId: meeting.botId, provider: 'google', category: 'RecordingProcessing', subCategory, level: 'info', message: 'in progress' });
+    await assert.rejects(remove(meeting.botId, erase), /bot|recording|upload/i);
+  }
+  const queue = new TranscriptQueue(client, config.queueName, 'fixture');
+  await queue.activate();
+  await pushResult(completion(meeting.botId));
+  await ledger.ingestResults();
+  await assert.rejects(remove(meeting.botId, erase), /bot|recording/i);
+  await client.lPop(config.workers[0].processingQueue);
+  await queue.ensureJob({ botId: meeting.botId, recordingId: 'recording-1', bucket: 'fixture', key: 'recording.webm' });
+  await assert.rejects(remove(meeting.botId, erase), /transcri/i);
+});
+
+test('History deletion removes versions, delete markers, transcript artifacts and worker files in isolation', { timeout: 60000 }, async () => {
+  const { S3Client, CreateBucketCommand, PutBucketVersioningCommand, PutObjectCommand, DeleteObjectCommand,
+    ListObjectVersionsCommand, CreateMultipartUploadCommand, ListMultipartUploadsCommand, ListBucketsCommand } = await import('@aws-sdk/client-s3');
+  const { TranscriptQueue } = await import('../transcription/queue');
+  const { eraseMeetingObjects, eraseWorkerArtifacts } = await import('./meetingDeletion');
+  const { encodeFileNameSafebase64 } = await import('../util/strings');
+  const { mkdir, readdir, writeFile } = await import('node:fs/promises');
+  const rustfs = `${containerName}-rustfs`;
+  const accessKeyId = 'fixture-only';
+  const secretAccessKey = 'fixture-only-secret';
+  const bucket = 'fixture';
+  const directory = await mkdtemp('/tmp/history-delete-');
+  const meeting = record();
+  await ledger.enqueue(meeting);
+  await client.lPop(config.queueName);
+  const queue = new TranscriptQueue(client, config.queueName, bucket);
+  await queue.activate();
+  await pushResult(completion(meeting.botId));
+  await ledger.ingestResults();
+  const jobId = await queue.ensureJob({ botId: meeting.botId, recordingId: 'recording-1', bucket, key: 'recording.webm' });
+  const claimed = await queue.claim('fixture');
+  assert.ok(claimed);
+  assert.equal(await queue.finish(jobId, claimed.token, { originalState: 'ready', correctionState: 'skipped' }), true);
+
+  const recordingDir = join(directory, 'recordings', meeting.payload.userId);
+  const userDebug = join(directory, 'debug', 'user-fixture');
+  const debugDir = join(userDebug, 'bot-' + meeting.botId);
+  await mkdir(recordingDir, { recursive: true });
+  await mkdir(debugDir, { recursive: true });
+  await writeFile(join(debugDir, 'view.png'), 'test screenshot');
+  await writeFile(join(recordingDir, encodeFileNameSafebase64(`fixture${meeting.botId}0`) + '.webm.id.compressed.mp4'), 'test recording');
+  await writeFile(join(recordingDir, 'unrelated.webm'), 'neighbor');
+  let s3: InstanceType<typeof S3Client> | undefined;
+  let started = false;
+  try {
+    docker('run', '-d', '--name', rustfs, '--tmpfs', '/data:rw,mode=1777', '-p', '127.0.0.1::9000',
+      '-e', 'RUSTFS_ACCESS_KEY=' + accessKeyId, '-e', 'RUSTFS_SECRET_KEY=' + secretAccessKey, 'rustfs/rustfs:1.0.2');
+    started = true;
+    const port = JSON.parse(docker('inspect', '--format', '{{json .NetworkSettings.Ports}}', rustfs))['9000/tcp'][0].HostPort;
+    const endpoint = `http://127.0.0.1:${port}`;
+    const store = s3 = new S3Client({ endpoint, region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId, secretAccessKey } });
+    // HTTP liveness can precede successful storage API requests during startup.
+    const readyDeadline = Date.now() + 10_000;
+    while (true) {
+      try { await store.send(new ListBucketsCommand({}), { abortSignal: AbortSignal.timeout(1000) }); break; }
+      catch (error) {
+        if (Date.now() >= readyDeadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+    await store.send(new CreateBucketCommand({ Bucket: bucket }));
+    await store.send(new PutBucketVersioningCommand({ Bucket: bucket, VersioningConfiguration: { Status: 'Enabled' } }));
+    const ownKeys = ['recording.webm', `recording.webm.${meeting.botId}.participants.json`,
+      `meeting-bot/transcripts/${jobId}/original/one/manifest.json`, `meeting-bot/transcripts/${jobId}/corrections/two/audit.json`];
+    const neighbor = 'recording.webm.other';
+    for (const Key of [...ownKeys, neighbor]) {
+      for (const Body of ['v1', 'v2']) await store.send(new PutObjectCommand({ Bucket: bucket, Key, Body }));
+      await store.send(new DeleteObjectCommand({ Bucket: bucket, Key }));
+    }
+    const list = () => store.send(new ListObjectVersionsCommand({ Bucket: bucket }));
+    const before = await list();
+    assert.equal(before.Versions?.length, 10);
+    assert.equal(before.DeleteMarkers?.length, 5);
+    await store.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: ownKeys[0] }));
+    await store.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: neighbor }));
+
+    const firstVersion = before.Versions?.find(entry => entry.Key === ownKeys[0]);
+    assert.ok(firstVersion?.VersionId);
+    await assert.rejects(ledger.deleteMeeting(meeting.botId, async () => {
+      await store.send(new DeleteObjectCommand({ Bucket: bucket, Key: ownKeys[0], VersionId: firstVersion.VersionId }));
+      throw new Error('Injected failure after first deletion');
+    }), /incomplete/i);
+    assert.equal((await ledger.history())[0]?.deleting, true);
+    assert.equal(await queue.retryCorrection(jobId), false);
+    await ledger.deleteMeeting(meeting.botId, async (dispatch, ids) => {
+      assert.deepEqual(ids, [jobId]);
+      await eraseMeetingObjects(store, bucket, dispatch, ids);
+      await eraseWorkerArtifacts(dispatch, [directory]);
+    });
+    const final = await list();
+    assert.deepEqual(final.Versions?.map(entry => entry.Key), [neighbor, neighbor]);
+    assert.deepEqual(final.DeleteMarkers?.map(entry => entry.Key), [neighbor]);
+    const multipart = await store.send(new ListMultipartUploadsCommand({ Bucket: bucket }));
+    assert.deepEqual(multipart.Uploads?.map(upload => upload.Key), [neighbor]);
+    assert.deepEqual(await readdir(recordingDir), ['unrelated.webm']);
+    assert.deepEqual(await readdir(userDebug), []);
+    assert.equal(await queue.get(jobId), null);
+    assert.deepEqual(await ledger.history(), []);
+  } finally {
+    s3?.destroy();
+    if (started) docker('rm', '-fv', rustfs);
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('calendar sync filters the deleted occurrence while preserving the next recurrence', async () => {
+  const { instanceKey } = await import('./group');
+  const { purgeCalendarOccurrences } = await import('./meetingDeletion');
+  const now = Date.now();
+  const asTime = (ms: number) => ({ dateTime: new Date(now + ms).toISOString() });
+  const past = { id: 'past', iCalUID: 'series', originalStartTime: asTime(-7_200_000), start: asTime(-7_200_000), end: asTime(-3_600_000) };
+  const next = { ...past, id: 'next', originalStartTime: asTime(7_200_000), start: asTime(7_200_000), end: asTime(10_800_000) };
+  const meeting = record(randomUUID(), [instanceKey(past)]);
+  const store = new SchedulerStore('/unused', async () => undefined);
+  await store.update(state => {
+    state.accounts = [{ id: 'owner', email: 'owner@example.test', refreshToken: 'fixture', connectedAt: 'fixture', needsReconnect: false }];
+    state.calendars = [{ id: 'calendar', accountId: 'owner', summary: 'Calendar', timeZone: 'UTC', watched: true, events: [past, next] }];
+    state.overrides[instanceKey(past)] = { mode: 'join', revision: 1 };
+  });
+  await ledger.enqueue(meeting);
+  await ledger.remove(meeting.botId, 'no bot picked up');
+  await ledger.deleteMeeting(meeting.botId, async dispatch => {
+    await store.update(state => purgeCalendarOccurrences(state, new Set(dispatch.memberInstanceKeys)));
+  });
+  const runtime = new SchedulerRuntime({ ...config, maxSnapshotAgeSeconds: 300, joinLeadSeconds: 60, ownerAliases: [],
+    botName: 'Fixture', teamId: 'fixture', userId: 'fixture', bearerToken: 'fixture' }, store, ledger,
+    { pollCalendar: async () => [past, next] }, { now: () => now, probe: async worker => ({ id: worker.id, reachable: true, busy: false, observedAt: now }) });
+  await runtime.start({ timers: false });
+  await runtime.pollCalendars();
+  await runtime.tick();
+  await runtime.stop();
+  assert.deepEqual(store.read().calendars[0].events, [next]);
+  assert.deepEqual(store.read().overrides, {});
+  assert.deepEqual(await ledger.history(), []);
+  assert.deepEqual(await ledger.listDispatches(), []);
+  assert.equal((await ledger.pendingPayloads()).size, 0);
+});

@@ -1,3 +1,4 @@
+import { deleteMeetingUI } from './meetingDeletionView';
 import type { RecordingProgress } from './processing';
 import { historyRefreshScript } from './historyRefresh';
 import { renderTranscriptDrawer, transcriptDrawerScript, transcriptDrawerStyles } from './transcriptView';
@@ -587,7 +588,13 @@ function processingBadge(progress: RecordingProgress | undefined): string | unde
 
 function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig, progress?: RecordingProgress): string {
   const provider = { google: 'Google Meet', microsoft: 'Microsoft Teams', zoom: 'Zoom' }[dispatch.payload.provider];
+  const title = dispatch.meetingTitle?.trim() || (dispatch.source === 'manual' ? manualTitle(dispatch) : provider);
   const result = historyResult(dispatch, config);
+  const deleteReason = dispatch.deleting ? '' : progress?.videoState === 'encoding' ? 'Recording is compressing.'
+    : progress?.videoState === 'uploading' ? 'Recording is uploading.'
+      : (!dispatch.outcome || dispatch.outcome.status === 'unknown') && !dispatch.removedBeforePickup ? 'The bot is working or its final status is unconfirmed.'
+        : progress?.recordingReady && (['queued', 'running'].includes(progress.originalState) ||
+          ['pending', 'running'].includes(progress.correctionState)) ? 'Transcription is in progress.' : '';
   const error = dispatch.outcome?.error;
   const progressBadge = dispatch.state === 'unknown' || dispatch.outcome?.conflict || dispatch.outcome?.status === 'failed'
     ? undefined : processingBadge(progress);
@@ -596,12 +603,17 @@ function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig, progre
   const logs = dispatch.logs?.length ? `<details data-history-panel="logs"><summary>Execution logs (${dispatch.logs.length})</summary>${dispatch.logs.map(log => `<p class="muted">${historyWhen(log.receivedAt)} · ${escape(log.level)} · ${escape(log.category)} / ${escape(log.subCategory)}</p><pre class="logs diagnostic-trace" tabindex="0" aria-label="Execution log">${diagnostic(log.message, config)}</pre>`).join('')}</details>` : '';
   const latePickup = dispatch.firstObservedAt !== undefined && dispatch.firstObservedAt >= dispatch.scheduledEnd ? dispatch.firstObservedAt : undefined;
   return `<article class="history-entry" data-history-id="${escape(dispatch.botId)}">
-    <h2>${escape(dispatch.meetingTitle?.trim() || (dispatch.source === 'manual' ? manualTitle(dispatch) : provider))}</h2>
+    <h2>${escape(title)}</h2>
     <p class="muted">${historyWhen(dispatch.scheduledStart)} - ${historyWhen(dispatch.scheduledEnd)}</p>
-    <div class="detail" aria-live="polite">${progressBadge || badge(result.label, result.positive)}${dispatch.workerId ? `<span>Worker ${escape(dispatch.workerId)}</span>` : ''}</div>
+    <div class="detail" aria-live="polite">${dispatch.deleting ? badge('Deletion incomplete', false) : progressBadge || badge(result.label, result.positive)}${dispatch.workerId ? `<span>Worker ${escape(dispatch.workerId)}</span>` : ''}</div>
     ${!progressBadge && result.description ? `<p class="failure-summary">${escape(result.description)}</p>` : ''}
     ${latePickup !== undefined ? `<p class="banner">Possible late pickup: the worker was first observed holding this job at ${historyWhen(latePickup)}. Exact pickup time is unknown.</p>` : ''}
-    ${dispatch.recording ? recordingLink(dispatch, config, true) : `<p><button type="button" data-meeting-bot="${escape(dispatch.botId)}" aria-haspopup="dialog" aria-controls="transcript-drawer">View meeting</button></p>`}
+    <div class="actions history-meeting-actions">
+      ${dispatch.deleting ? '' : dispatch.recording ? recordingLink(dispatch, config, true) : `<button type="button" data-meeting-bot="${escape(dispatch.botId)}" aria-haspopup="dialog" aria-controls="transcript-drawer">View meeting</button>`}
+      <button type="button" data-delete-meeting="${escape(dispatch.botId)}" aria-haspopup="dialog" aria-controls="meeting-delete-dialog">${dispatch.deleting ? 'Retry delete' : 'Delete'}</button>
+    </div>
+    ${dispatch.deleting ? '<p class="failure-summary">Some meeting data may already be gone. Retry Delete to finish.</p>' : ''}
+    ${deleteReason ? `<p class="notice" data-delete-reason>${escape(deleteReason)}</p>` : ''}
     <details class="technical-details" data-history-panel="technical"><summary>Technical details</summary>
       <p class="execution-id">Bot ID: ${escape(dispatch.botId)}${dispatch.payload.eventId ? `<br>Calendar event ID: ${escape(dispatch.payload.eventId)}` : ''}</p>
       ${dispatch.outcome ? `<p>Result reported: ${historyWhen(Date.parse(dispatch.outcome.timestamp))}</p>` : ''}
@@ -614,7 +626,7 @@ function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig, progre
 
 export function renderHistoryRows(dispatches: DispatchRecord[], config?: SchedulerConfig, progress?: ReadonlyMap<string, RecordingProgress>): string {
   const cutoff = Date.now() - 7 * 86400000;
-  const rows = dispatches.filter(dispatch => dispatch.pushedAt >= cutoff).sort((a, b) => b.pushedAt - a.pushedAt)
+  const rows = dispatches.filter(dispatch => dispatch.deleting || dispatch.pushedAt >= cutoff).sort((a, b) => b.pushedAt - a.pushedAt)
     .map(dispatch => historyEntry(dispatch, config, progress?.get(dispatch.botId))).join('');
   return rows || `<section class="empty">${icon('clock')}<h2>No execution history yet</h2><p>Completed meetings appear here as their recordings are processed.</p><a class="button" href="${escape(config?.basePath || '')}/">View schedule</a></section>`;
 }
@@ -626,7 +638,7 @@ export function renderHistory(dispatches: DispatchRecord[], config?: SchedulerCo
   for (const archive of archives) { const label = labels[archive.kind] || 'Other diagnostics'; counts.set(label, (counts.get(label) || 0) + 1); }
   const diagnostics = [...counts].map(([label, count]) => `<p>${label}: ${count} retained entries</p>`).join('');
   const transcriptUi = `<style>${transcriptDrawerStyles}</style>${renderTranscriptDrawer()}<script>${transcriptDrawerScript(config?.basePath || '')}</script>`;
-  return layout('History', 'Execution evidence and recordings from the past 7 days.', `${diagnostics ? `<section class="banner"><h2>Result diagnostics</h2>${diagnostics}</section>` : ''}<div class="history-list" data-refresh-url="${escape(config?.basePath || '')}/history?list=1">${renderHistoryRows(dispatches, config, progress)}</div><script>${historyRefreshScript}</script>${transcriptUi}`, false, config?.basePath);
+  return layout('History', 'Execution evidence and recordings from the past 7 days.', `${diagnostics ? `<section class="banner"><h2>Result diagnostics</h2>${diagnostics}</section>` : ''}<div class="history-list" data-refresh-url="${escape(config?.basePath || '')}/history?list=1">${renderHistoryRows(dispatches, config, progress)}</div><script>${historyRefreshScript}</script>${transcriptUi}${deleteMeetingUI(config?.basePath || '')}`, false, config?.basePath);
 }
 export function renderAccounts(state: SchedulerState, basePath = ''): string {
   // Older saved calendars lack Google's primary flag; their primary calendar ID is the account email.

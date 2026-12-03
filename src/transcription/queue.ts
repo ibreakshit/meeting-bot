@@ -21,7 +21,9 @@ local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 local function eligible(source)
   local raw = redis.call('HGET', KEYS[5], source.botId)
   if not raw then return false end
-  local r = cjson.decode(raw).recording
+  local dispatch = cjson.decode(raw)
+  if dispatch.deleting then return false end
+  local r = dispatch.recording
   local activation = tonumber(redis.call('GET', KEYS[6]))
   return r and activation and r.acceptedAt and r.acceptedAt >= activation and not r.locationConflict
     and r.recordingId == source.recordingId and r.storage and r.storage.provider == 's3'

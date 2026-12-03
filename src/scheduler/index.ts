@@ -1,3 +1,4 @@
+import { eraseMeetingObjects, eraseWorkerArtifacts, purgeCalendarOccurrences } from './meetingDeletion';
 import { S3Client } from '@aws-sdk/client-s3';
 import { TranscriptQueue } from '../transcription/queue';
 import { TranscriptStorage } from '../transcription/storage';
@@ -37,9 +38,17 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     });
     const runtime = new SchedulerRuntime(config, store, ledger, google);
     const transcriptQueue = new TranscriptQueue(client, config.queueName, config.s3.bucket);
-    const transcriptStorage = new TranscriptStorage(new S3Client({ region: config.s3.region, endpoint: config.s3.endpoint,
-      forcePathStyle: config.s3.forcePathStyle, credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } }), config.s3.bucket);
-    const app = createSchedulerApp({ config, crypto, store, google, ledger, runtime, transcriptQueue, transcriptStorage });
+    const s3 = new S3Client({ region: config.s3.region, endpoint: config.s3.endpoint,
+      forcePathStyle: config.s3.forcePathStyle, credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } });
+    const transcriptStorage = new TranscriptStorage(s3, config.s3.bucket);
+    const workerRoots = (process.env.SCHEDULER_DELETE_WORKER_ROOTS || '').split(':').filter(Boolean);
+    const deleteMeeting = (botId: string) => ledger.deleteMeeting(botId, async (meeting, transcriptIds) => {
+      await eraseMeetingObjects(s3, config.s3.bucket, meeting, transcriptIds);
+      await eraseWorkerArtifacts(meeting, workerRoots);
+      const deletedMembers = new Set(await ledger.deletedMemberKeys(meeting.memberInstanceKeys));
+      await store.update(state => purgeCalendarOccurrences(state, deletedMembers));
+    });
+    const app = createSchedulerApp({ config, crypto, store, google, ledger, runtime, transcriptQueue, transcriptStorage, s3, deleteMeeting });
     const server = app.listen(config.port, '0.0.0.0');
     let shuttingDown = false;
     const shutdown = async () => {

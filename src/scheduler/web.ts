@@ -1,3 +1,4 @@
+import { MeetingDeletionError } from './queue';
 import { recordingProgress } from './processing';
 import { createTranscriptHandlers } from './transcripts';
 import type { TranscriptQueue } from '../transcription/queue';
@@ -28,6 +29,7 @@ export interface SchedulerWebDependencies {
   transcriptQueue?: Pick<TranscriptQueue, 'get'>;
   transcriptStorage?: Pick<TranscriptStorage, 'readArtifact'>;
   s3?: RecordingStorageClient;
+  deleteMeeting?(botId: string): Promise<void>;
   thumbnails?: Pick<BotThumbnailStore, 'save' | 'read'>;
 }
 interface Session { email: string }
@@ -172,6 +174,16 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
     if (req.query.list === '1') return res.send(renderHistoryRows(records, config, progress));
     res.send(renderHistory(records, config, await ledger.diagnostics?.() || [], progress));
   }));
+  dashboard.post('/history/:botId/delete', guard, postGuard, asyncRoute(async (req, res) => {
+    if (!deps.deleteMeeting) return res.status(503).json({ error: 'Meeting deletion is unavailable.' });
+    try {
+      await deps.deleteMeeting(req.params.botId);
+      return res.json({ success: true });
+    } catch (error) {
+      if (error instanceof MeetingDeletionError) return res.status(error.status).json({ error: error.message });
+      throw error;
+    }
+  }));
   dashboard.get('/accounts', guard, (_req, res) => res.type('html').send(renderAccounts(store.read(), basePath)));
   dashboard.get('/bot-settings', guard, (_req, res) => res.type('html').send(renderBotSettings(getBotSettings(store.read(), config.botName), basePath)));
   dashboard.get('/bot-settings/thumbnail/:thumbnailId', guard, serveThumbnail);
@@ -208,9 +220,11 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
     await runtime.tick();
     res.json({ success: true });
   }));
+  const getRecording = async (botId: string) => (await ledger.listDispatches())
+    .find(record => record.botId === botId && !record.deleting)?.recording;
   if (deps.transcriptQueue && deps.transcriptStorage) {
     const handlers = createTranscriptHandlers({ bucket: config.s3.bucket, transcriptQueue: deps.transcriptQueue, transcriptStorage: deps.transcriptStorage,
-      getRecording: async botId => (await ledger.listDispatches()).find(record => record.botId === botId)?.recording });
+      getRecording });
     dashboard.get('/recordings/:botId/transcript', guard, handlers.view);
     dashboard.get('/recordings/:botId/transcript/download', guard, handlers.download);
   }
@@ -219,8 +233,8 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
     if (!record) return res.status(404).json({ error: 'Meeting unavailable' });
     res.json(await recordingProgress(record, config, deps.transcriptQueue));
   }));
-  dashboard.get('/recordings/:botId/download', guard, createRecordingDownloadHandler({ config, s3: deps.s3, getRecording: async botId => (await ledger.listDispatches()).find(record => record.botId === botId)?.recording }));
-  dashboard.get('/recordings/:botId/video', guard, createRecordingDownloadHandler({ config, s3: deps.s3, disposition: 'inline', getRecording: async botId => (await ledger.listDispatches()).find(record => record.botId === botId)?.recording }));
+  dashboard.get('/recordings/:botId/download', guard, createRecordingDownloadHandler({ config, s3: deps.s3, getRecording }));
+  dashboard.get('/recordings/:botId/video', guard, createRecordingDownloadHandler({ config, s3: deps.s3, disposition: 'inline', getRecording }));
   dashboard.post('/auth/logout', guard, postGuard, (req, res) => { const base = origin(req); if (!base) return res.status(400).send('Unknown dashboard origin'); clearCookie(res, sessionCookieName, base); res.json({ success: true }); });
   dashboard.post('/groups/:id/override', guard, postGuard, express.json({ limit: '16kb' }), asyncRoute(async (req, res) => {
     if (!['join', 'skip', 'automatic'].includes(req.body?.mode)) return res.status(400).json({ error: 'Invalid override' });
