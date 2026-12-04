@@ -206,11 +206,23 @@ npm run start:transcription -- relabel --job-id ID --revision CURRENT_REVISION -
 
 The command reads the saved Meet timeline, diarization, and original transcript artifacts. It preserves text, timing, and diarization IDs, and publishes only when it adds labels while preserving all existing assignments. It reports the old and candidate assignments for an unchanged or skipped revision. It requires a ready original and a completed correction stage with no published correction. Previous original revisions remain available for rollback.
 
+Long speaker turns receive paragraph positions from the configured Gemma E4B endpoint. If formatting inference fails or times out, the worker uses pause and sentence boundaries. The display stores offsets separately from ASR text and correction ranges. TXT uses paragraph spacing and matched subtitle payloads use inline breaks within existing cues.
+
+Run a backfill from the active transcription release with its service environment loaded. It uses stored artifacts, requires an idle transcription queue and keeps each prior revision for rollback.
+
+```sh
+node dist/transcription/index.js format-all
+node dist/transcription/index.js relabel --job-id ID --revision CURRENT_ORIGINAL --format-only
+node dist/transcription/index.js relabel --job-id ID --revision CURRENT_ORIGINAL --format-only --rollback-to PREVIOUS_ORIGINAL --rollback-corrected-to PREVIOUS_CORRECTED
+```
+
+Save the per-job JSON output privately. For rollback include only the previous revision options for versions that changed. Re-run `format-all` during another idle window for jobs skipped while the queue was busy.
+
 Long transcripts use bounded correction chunks with a shared meeting summary. All source sections are summarized before correction, and bounded reductions combine them so later topics can inform earlier chunks. Summaries are context hints; edits still require exact original text and owned source ranges. An overlong or timed-out correction chunk is split further without replaying completed chunks; unchanged patches are rejected. Summary references and requests are retained in the private correction audit. `TRANSCRIPTION_CORRECTION_INPUT_TOKENS` defaults to 3072 input tokens per request, and `TRANSCRIPTION_CORRECTION_REQUEST_TIMEOUT_SECONDS` defaults to 360.
 
 Correction-only retry starts from the immutable original and creates a new revision. Active ownership prevents concurrent retries. SIGTERM cancels the process group; expired ownership makes interrupted jobs reclaimable after 120 seconds. Transient service/storage failures persist retries at 5 and 30 seconds, for three attempts total.
 
-Original artifacts are published before correction. Failed correction leaves original downloads and any prior successful correction available. Missing cached language alignment preserves the original ASR segment timings with an explicit warning; correction realignment still fails rather than inventing word timings. Source location/content conflicts require operator investigation. Artifacts remain private under `meeting-bot/transcripts/`; there is no automatic deletion or historical backfill. Unreferenced uploads from interrupted attempts remain private.
+Original artifacts are published before correction. Failed correction leaves original downloads and any prior successful correction available. Missing cached language alignment preserves the original ASR segment timings with an explicit warning; correction realignment still fails rather than inventing word timings. Source location/content conflicts require operator investigation. Artifacts remain private under `meeting-bot/transcripts/`; historical formatting backfill is operator-triggered. Unreferenced uploads from interrupted attempts remain private.
 
 For this installation, scheduler recreation must include its private deployment override. Using the base file alone would restore the main checkout's source bind. The override preserves the running scheduler's settings and existing state/dependency volumes. It contains secrets: do not print or commit it. Recreate only the scheduler with:
 

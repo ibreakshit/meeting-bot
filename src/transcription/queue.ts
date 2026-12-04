@@ -115,15 +115,45 @@ local raw = redis.call('HGET', KEYS[1], id)
 if not raw then return false end
 local job = cjson.decode(raw)
 if not job.original or job.original.revisionId ~= expected or job.originalState ~= 'ready'
-  or job.latestCorrection or (job.correctionState ~= 'skipped' and job.correctionState ~= 'failed')
   or not eligible(job.source) then return false end
-if action == 'claim' then
+local format = action == 'claim-format' or action == 'format'
+if format then
+  if job.correctionState == 'pending' or job.correctionState == 'running' then return false end
+elseif job.latestCorrection or (job.correctionState ~= 'skipped' and job.correctionState ~= 'failed') then return false end
+if action == 'claim' or action == 'claim-format' then
   if redis.call('ZCARD', KEYS[3]) > 0 or redis.call('LLEN', KEYS[2]) > 0 then return false end
   redis.call('HSET', KEYS[4], id, token)
   redis.call('ZADD', KEYS[3], now + 120000, id)
   return true
 end
 if not owned(id, token) then return false end
+if action == 'format' then
+  local patch = cjson.decode(ARGV[6])
+  if (job.latestCorrection and job.latestCorrection.revisionId or nil) ~= patch.expectedCorrected then return false end
+  local function replace(field, requested, prefix)
+    if not requested then return true end
+    local current = job[field]
+    if not current then return false end
+    if type(job.revisions) ~= 'table' then job.revisions = {} end
+    local replacement = requested
+    local archived = false
+    for _, entry in ipairs(job.revisions) do
+      if entry.revisionId == current.revisionId then archived = true end
+      if type(requested) == 'string' and entry.revisionId == requested then replacement = entry end
+    end
+    if type(replacement) ~= 'table' or replacement.sourceHash ~= current.sourceHash
+      or replacement.revisionId == current.revisionId
+      or string.sub(replacement.keys.display, 1, #prefix) ~= prefix then return false end
+    if not archived then table.insert(job.revisions, current) end
+    job[field] = replacement
+    return true
+  end
+  local prefix = 'meeting-bot/transcripts/' .. id .. '/'
+  if not replace('original', patch.original, prefix .. 'original/')
+    or not replace('latestCorrection', patch.corrected, prefix .. 'corrections/') then return false end
+  redis.call('HSET', KEYS[1], id, cjson.encode(job))
+  return release()
+end
 local revision = nil
 local history = {}
 local archivedOriginal = false
@@ -143,6 +173,12 @@ job.revisions = history
 redis.call('HSET', KEYS[1], id, cjson.encode(job))
 return release()
 `;
+export interface FormattingRevision {
+  expectedCorrected?: string;
+  original?: ArtifactManifest | string;
+  corrected?: ArtifactManifest | string;
+}
+
 export type ManifestUpdate = Partial<Pick<TranscriptManifest, 'fingerprint' | 'originalState' | 'correctionState' | 'original' | 'latestCorrection' | 'warnings' | 'error' | 'nextAttemptAt'>>;
 export class TranscriptQueue {
   private readonly keys: string[];
@@ -168,12 +204,12 @@ export class TranscriptQueue {
   async finish(jobId: string, token: string, update: ManifestUpdate = {}): Promise<boolean> {
     return Boolean(await this.run(UPDATE, [jobId, token, 'finish', JSON.stringify(update)]));
   }
-  async claimRelabel(jobId: string, expectedRevision: string): Promise<string | null> {
+  async claimRelabel(jobId: string, expectedRevision: string, formatOnly = false): Promise<string | null> {
     const token = 'relabel:' + randomUUID();
-    return await this.run(RELABEL, [jobId, token, expectedRevision, 'claim']) ? token : null;
+    return await this.run(RELABEL, [jobId, token, expectedRevision, formatOnly ? 'claim-format' : 'claim']) ? token : null;
   }
-  async finishRelabel(jobId: string, token: string, expectedRevision: string, revision?: ArtifactManifest | string): Promise<boolean> {
-    const action = typeof revision === 'string' ? 'rollback' : revision ? 'publish' : 'release';
+  async finishRelabel(jobId: string, token: string, expectedRevision: string, revision?: ArtifactManifest | FormattingRevision | string): Promise<boolean> {
+    const action = typeof revision === 'string' ? 'rollback' : revision ? ('revisionId' in revision ? 'publish' : 'format') : 'release';
     return Boolean(await this.run(RELABEL, [jobId, token, expectedRevision, action, typeof revision === 'string' ? revision : JSON.stringify(revision ?? null)]));
   }
   async fail(jobId: string, token: string, stage: 'original' | 'correction', error: string): Promise<void> {
@@ -194,6 +230,13 @@ redis.call('RPUSH', KEYS[2], ARGV[2])
 redis.call('ZREM', KEYS[3], ARGV[2]); redis.call('HDEL', KEYS[4], ARGV[2])
 return true
 `, [jobId]));
+  }
+  async isIdle(): Promise<boolean> {
+    return Boolean(await this.client.eval('return redis.call(\'LLEN\', KEYS[1]) == 0 and redis.call(\'ZCARD\', KEYS[2]) == 0', { keys: [this.keys[1], this.keys[2]], arguments: [] }));
+  }
+  async listPublished(): Promise<TranscriptManifest[]> {
+    const jobs = await this.client.hVals(this.keys[0]);
+    return jobs.map(raw => JSON.parse(raw) as TranscriptManifest).filter(job => job.original && job.originalState === 'ready');
   }
   async get(jobId: string): Promise<TranscriptManifest | null> {
     const raw = await this.client.hGet(this.keys[0], jobId);

@@ -30,12 +30,41 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
         if (!await queue.retryCorrection(args[2])) throw new Error('Correction retry unavailable: missing original, source conflict or active worker');
         console.log('Correction retry queued'); return;
       }
+      if (args.length === 1 && args[0] === 'format-all') {
+        if (!await queue.isIdle()) throw new RelabelError('Transcription queue is busy');
+        const dependencies = { queue, storage: storage(), signal: abort.signal };
+        for (const job of await queue.listPublished()) {
+          abort.signal.throwIfAborted();
+          if (!job.original) continue;
+          const identity = { jobId: job.jobId, botId: job.source.botId, title: job.source.calendarContext?.title };
+          try {
+            if (!await queue.isIdle()) {
+              console.log(JSON.stringify({ ...identity, status: 'skipped', reason: 'queue busy' }));
+              continue;
+            }
+            const result = await relabelTranscript(job.jobId, job.original.revisionId, dependencies, undefined, true);
+            console.log(JSON.stringify({ ...identity, ...result }));
+          } catch (error) {
+            abort.signal.throwIfAborted();
+            console.log(JSON.stringify({ ...identity, status: 'failed', reason: error instanceof RelabelError ? error.message : 'Artifact read, formatting or upload failed' }));
+            process.exitCode = 1;
+          }
+        }
+        return;
+      }
+      if (/^relabel --job-id [a-f0-9]{64} --revision [a-zA-Z0-9-]+ --format-only(?: --rollback-to [a-zA-Z0-9-]+)?(?: --rollback-corrected-to [a-zA-Z0-9-]+)?$/.test(args.join(' '))) {
+        const rollback = args.indexOf('--rollback-to', 6);
+        const corrected = args.indexOf('--rollback-corrected-to', 6);
+        console.log(JSON.stringify(await relabelTranscript(args[2], args[4], { queue, storage: storage(), signal: abort.signal },
+          rollback < 0 ? undefined : args[rollback + 1], true, corrected < 0 ? undefined : args[corrected + 1])));
+        return;
+      }
       if (args.join(' ').match(/^relabel --job-id [a-f0-9]{64} --revision [a-zA-Z0-9-]+(?: --rollback-to [a-zA-Z0-9-]+)?$/)
         && (args.length === 5 || args.length === 7)) {
         console.log(JSON.stringify(await relabelTranscript(args[2], args[4], { queue, storage: storage(), signal: abort.signal }, args[6])));
         return;
       }
-      throw new RelabelError('Usage: transcription [status --job-id ID | retry --job-id ID --stage correction | relabel --job-id ID --revision REV [--rollback-to REV]]');
+      throw new RelabelError('Usage: transcription [status --job-id ID | retry --job-id ID --stage correction | format-all | relabel --job-id ID --revision REV [--format-only] [--rollback-to REV] [--rollback-corrected-to REV]]');
     }
     const workerStorage = storage();
     const ownerId = randomUUID();

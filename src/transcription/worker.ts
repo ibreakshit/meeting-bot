@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadTranscriptionConfig } from './config';
 import { CorrectionResponseTooLongError, localTokenCounter, prepareCorrectionChunks, proposeCorrections, splitCorrectionChunk } from './correction';
+import { formatParagraphArtifacts } from './paragraphs';
 import { validateAndApplyCorrections } from './patches';
 import { SourceConflictError } from './storage';
 import { realignTranscript, runWhisperX } from './whisperx';
@@ -62,6 +63,7 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
         await writeFile(meetingContextPath, JSON.stringify({ hint, timeline }), { mode: 0o600 });
       }
       original = await (deps.whisperx || runWhisperX)({ audioPath, outputDirectory: join(directory, 'original'), signal, meetingContextPath }, config);
+      await formatParagraphArtifacts(original, config.gemmaUrl, signal);
       const pointer = await storage.uploadArtifacts(claim.jobId, randomUUID(), original, 'original', undefined, undefined, signal);
       await publish({ original: pointer, fingerprint, originalState: 'ready', warnings: original.warnings });
     }
@@ -103,13 +105,14 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
     for (const chunk of chunks) await correctChunk(chunk);
     const corrected = validateAndApplyCorrections(source, proposals);
     const segmentsPath = join(directory, 'corrected-segments.json');
-    await writeFile(segmentsPath, JSON.stringify({ language: source.language, segments: corrected.segments, corrections: corrected.applied }), { mode: 0o600 });
+    await writeFile(segmentsPath, JSON.stringify({ ...(corrected.applied.length ? {} : display), language: source.language, segments: corrected.segments, corrections: corrected.applied }), { mode: 0o600 });
     const auditPath = join(directory, 'audit.json');
     await writeFile(auditPath, JSON.stringify({ context, splitAttempts, requests: completedChunks.map(chunk => ({ messages: chunk.messages, tokenCount: chunk.tokenCount, owned: chunk.owned })), proposals, durationMs: (deps.now || Date.now)() - correctionStartedAt, applied: corrected.applied, rejected: corrected.rejected, unresolved: corrected.unresolved,
       settings: { model: 'gemma-4-e4b-it-q6', temperature: 0, reasoning: true, reasoningBudget: 512, completionTokens: 2048, inputTokens: config.correctionInputTokens, requestTimeoutMs: config.correctionRequestTimeoutMs, promptVersion: 2 } }), { mode: 0o600 });
     let artifacts = original;
     if (corrected.applied.length) artifacts = await (deps.realign || realignTranscript)({ audioPath, correctedSegmentsPath: segmentsPath, diarizationPath: original.diarization, outputDirectory: join(directory, 'corrected'), signal, meetingContextPath: original.meetingContext }, config);
     else artifacts = { ...original, display: segmentsPath };
+    if (corrected.applied.length) await formatParagraphArtifacts(artifacts, config.gemmaUrl, signal);
     const revision = await storage.uploadArtifacts(claim.jobId, randomUUID(), artifacts, 'corrected', source.sourceHash, auditPath, signal);
     await publish({ latestCorrection: revision, correctionState: 'ready', warnings: [...new Set([...original.warnings, ...artifacts.warnings])] });
     await queue.finish(claim.jobId, claim.token);

@@ -13,7 +13,7 @@ test('drawer shows exact originals on focus, switches versions, restores focus a
       if (new URL(route.request().url()).pathname.endsWith('/processing')) return route.fulfill({ json: { videoState: 'ready', recordingReady: true, originalState: 'ready', correctionState: 'ready' } });
       if (new URL(route.request().url()).pathname.endsWith('/video')) return route.fulfill({ status: 404 });
       const original = new URL(route.request().url()).searchParams.get('version') === 'original';
-      return route.fulfill({ json: { originalState: 'ready', correctionState: 'ready', selectedVersion: original ? 'original' : 'corrected', selectedRevision: 'r1', warnings: [], segments: [{ id: 's1', start: 12, text: original ? 'gloomit <img src=x onerror=alert(1)>' : 'Google Meet <img src=x onerror=alert(1)>', speaker: 'SPEAKER_00' }], corrections: original ? [] : [{ original: 'gloomit', replacement: 'Google Meet', correctedRange: { segmentId: 's1', start: 0, end: 11 } }] } });
+      return route.fulfill({ json: { originalState: 'ready', correctionState: 'ready', selectedVersion: original ? 'original' : 'corrected', selectedRevision: 'r1', warnings: [], segments: [{ id: 's1', start: 12, text: original ? 'gloomit <img src=x onerror=alert(1)>' : 'Google Meet <img src=x onerror=alert(1)>', speaker: 'SPEAKER_00' }], paragraphBreaks: [{ segmentId: 's3', offset: 2 }], corrections: original ? [] : [{ original: 'gloomit', replacement: 'Google Meet', correctedRange: { segmentId: 's1', start: 0, end: 11 } }] } });
     });
     await page.goto('http://fixture.test/history');
     assert.equal(await page.title(), 'History - Meeting scheduler');
@@ -158,19 +158,19 @@ test('consecutive speaker segments form readable turns while preserving correcti
       return route.fulfill({ json: { originalState: 'ready', correctionState: 'ready', selectedVersion: original ? 'original' : 'corrected', selectedRevision: 'r', correctedAvailable: true, warnings: [],
         segments: [
           { id: 's1', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 12, text: 'We use' },
-          { id: 's2', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 15, text: original ? 'gloomit' : 'Google Meet' },
+          { id: 's2', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 15, text: original ? ' gloomit' : ' Google Meet' },
           { id: 's3', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 20, text: '. It works.' },
           { id: 's4', speaker: 'SPEAKER_01', speakerName: '유준하 2', start: 30, text: 'I see.' },
           { id: 's5', speaker: 'SPEAKER_00', speakerName: '유준하 1', start: 43, text: 'Yes.' },
           { id: 's6', start: 50, text: 'Unidentified speaker.' },
           { id: 's7', start: 55, text: 'Another unidentified speaker.' },
-        ], corrections: original ? [] : [{ original: 'gloomit', replacement: 'Google Meet', correctedRange: { segmentId: 's2', start: 0, end: 11 } }] } });
+        ], paragraphBreaks: [{ segmentId: 's3', offset: 2 }], corrections: original ? [] : [{ original: 'gloomit', replacement: 'Google Meet', correctedRange: { segmentId: 's2', start: 1, end: 12 } }] } });
     });
     await page.goto('http://fixture.test/history'); await page.getByRole('button', { name: 'View meeting' }).click();
     const turns = page.locator('.transcript-turn'); await turns.first().waitFor();
     assert.equal(await turns.count(), 5);
     assert.equal(await turns.first().locator('h3').innerText(), '유준하 1 · 00:12');
-    assert.equal(await turns.first().locator('p').innerText(), 'We use Google Meet. It works.');
+    assert.equal(await turns.first().locator('p').textContent(), 'We use Google Meet. \n\nIt works.');
     assert.equal(await turns.nth(1).locator('h3').innerText(), '유준하 2 · 00:30');
     assert.equal(await turns.nth(1).locator('h3').getAttribute('title'), 'SPEAKER_01');
     assert.equal(await turns.nth(2).locator('h3').innerText(), '유준하 1 · 00:43');

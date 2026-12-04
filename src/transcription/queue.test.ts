@@ -153,3 +153,36 @@ test('expired relabel leases do not enqueue inference and recording changes revo
   assert.ok(await queue.finishRelabel(claim.jobId, token, 'first'));
   assert.equal((await queue.get(claim.jobId))?.original?.revisionId, 'first');
 });
+
+test('formatting swaps original and corrected together and can restore both prior revisions', async () => {
+  await ledger.addRecording(payload);
+  const claim = await queue.claim('worker');
+  assert.ok(claim);
+  const { jobId } = claim;
+  const artifact = (revisionId: string, kind: 'original' | 'corrections') => ({
+    revisionId, sourceHash: 'same-source', keys: { display: `meeting-bot/transcripts/${jobId}/${kind}/${revisionId}/display.json` }, hashes: {},
+  }) as import('./types').ArtifactManifest;
+  const original = artifact('orig', 'original');
+  const corrected = artifact('corr', 'corrections');
+  assert.equal(await queue.publish(jobId, claim.token, { original, originalState: 'ready' }), true);
+  assert.equal(await queue.finish(jobId, claim.token, { latestCorrection: corrected, correctionState: 'ready' }), true);
+  const token = await queue.claimRelabel(jobId, 'orig', true);
+  assert.ok(token);
+  assert.equal(await queue.isIdle(), false);
+  assert.equal(await queue.claim('another worker'), null);
+  const updated = artifact('orig-formatted', 'original');
+  const updatedCorrected = artifact('corr-formatted', 'corrections');
+  assert.equal(await queue.finishRelabel(jobId, token, 'orig', { expectedCorrected: 'stale', original: updated, corrected: updatedCorrected }), false);
+  assert.equal((await queue.get(jobId))?.original?.revisionId, 'orig');
+  assert.equal(await queue.finishRelabel(jobId, token, 'orig', { expectedCorrected: 'corr', original: updated, corrected: updatedCorrected }), true);
+  const ready = await queue.get(jobId);
+  assert.equal(ready?.original?.revisionId, 'orig-formatted');
+  assert.equal(ready?.latestCorrection?.revisionId, 'corr-formatted');
+  assert.deepEqual(ready?.revisions.map(revision => revision.revisionId).sort(), ['corr', 'orig']);
+  const rollback = await queue.claimRelabel(jobId, 'orig-formatted', true);
+  assert.ok(rollback);
+  assert.equal(await queue.finishRelabel(jobId, rollback, 'orig-formatted', { expectedCorrected: 'corr-formatted', original: 'orig', corrected: 'corr' }), true);
+  assert.equal((await queue.get(jobId))?.original?.revisionId, 'orig');
+  assert.equal((await queue.get(jobId))?.latestCorrection?.revisionId, 'corr');
+  assert.equal(await queue.isIdle(), true);
+});
