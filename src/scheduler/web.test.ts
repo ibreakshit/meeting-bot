@@ -7,7 +7,7 @@ import { join } from 'node:path';
 function fetch(url: string, options: RequestInit = {}): Promise<Response> {
     return new Promise((resolve, reject) => { const req = request(url, { method: options.method, headers: options.headers as Record<string, string> }, res => { const chunks: Buffer[] = []; res.on('data', chunk => chunks.push(chunk)); res.on('end', () => { const headers = new Headers(); for (const [key, value] of Object.entries(res.headers))
         if (value !== undefined)
-            headers.set(key, Array.isArray(value) ? value.join(', ') : value); resolve(new Response(new Uint8Array(Buffer.concat(chunks)), { status: res.statusCode, headers })); }); }); req.on('error', reject); req.end(options.body as string | undefined); });
+            headers.set(key, Array.isArray(value) ? value.join(', ') : value); resolve(new Response(res.statusCode === 204 ? null : new Uint8Array(Buffer.concat(chunks)), { status: res.statusCode, headers })); }); }); req.on('error', reject); req.end(options.body as string | undefined); });
 }
 import type { AddressInfo } from 'node:net';
 import { createSchedulerApp, SchedulerWebDependencies } from './web';
@@ -1029,4 +1029,174 @@ test('Schedule keeps title words and metadata chips intact beside Join Now state
       assert.deepEqual(browserErrors, []);
     } finally { await browser.close(); }
   });
+});
+
+test('MCP keys are owner-managed, hashed, bearer-only and revocable', async () => {
+  const f = fixture();
+  f.deps.config.basePath = '/meeting-bot';
+  f.deps.config.allowedEmails.push('second@example.com');
+  await server(f, async url => {
+    const base = url + '/meeting-bot';
+    const keys = base + '/accounts/mcp-keys';
+    const owner = { ...host, Cookie: cookie(f), Origin: 'http://localhost:3001',
+      'X-Scheduler-Request': '1', 'Content-Type': 'application/json' };
+    const second = { ...owner, Cookie: cookie(f, 'second@example.com') };
+    const create = (headers: Record<string, string>) => fetch(keys, {
+      method: 'POST', headers, body: JSON.stringify({ name: 'Laptop' }),
+    });
+    const revoke = (id: string, headers = owner) => fetch(keys + '/' + id + '/revoke', { method: 'POST', headers });
+    assert.equal((await fetch(base + '/mcp', { headers: owner })).status, 401);
+    assert.equal((await fetch(base + '/mcp', { headers: { ...host, Authorization: 'Bearer invalid' } })).status, 401);
+    assert.equal((await create({ ...owner, Origin: 'https://other.example.com' })).status, 403);
+    const response = await create(owner);
+    assert.equal(response.status, 201);
+    const { key, prefix } = await response.json();
+    const { createHash } = await import('node:crypto');
+    assert.equal(f.state.mcpKeys?.[0].hash, createHash('sha256').update(key).digest('hex'));
+    assert.ok(!JSON.stringify(f.state).includes(key));
+    assert.deepEqual(await (await fetch(keys, { headers: second })).json(), []);
+    const list = await (await fetch(keys, { headers: owner })).json();
+    assert.equal(list[0].name, 'Laptop');
+    assert.equal(list[0].prefix, prefix);
+    assert.ok(!list[0].hash && !list[0].key);
+    assert.equal((await revoke(prefix, second)).status, 404);
+    assert.equal((await fetch(base + '/mcp?key=' + key, { headers: host })).status, 401);
+    assert.equal((await fetch(base + '/mcp', { headers: { ...host, Authorization: 'Bearer ' + key } })).status, 405);
+    assert.ok((await (await fetch(keys, { headers: owner })).json())[0].lastUsedAt);
+    const invalidHost = await fetch(base + '/mcp', { headers: { Host: 'wrong.example.com', Authorization: 'Bearer ' + key } });
+    assert.equal(invalidHost.status, 403);
+    const mcpHeaders = { ...host, Authorization: 'Bearer ' + key };
+    assert.equal((await fetch(base + '/mcp', { method: 'POST',
+      headers: { ...mcpHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'tools/list' }]),
+    })).status, 400);
+    const rateResults = await Promise.all(Array.from({ length: 60 }, () => fetch(base + '/mcp', { headers: mcpHeaders })));
+    assert.ok(rateResults.some(result => result.status === 429 && result.headers.has('Retry-After')));
+    f.deps.config.userId = 'another-scheduler-user';
+    assert.equal((await fetch(base + '/mcp', { headers: mcpHeaders })).status, 401);
+    f.deps.config.userId = 'user';
+    f.deps.config.allowedEmails = ['second@example.com'];
+    assert.equal((await fetch(base + '/mcp', { headers: { ...host, Authorization: 'Bearer ' + key } })).status, 401);
+    f.deps.config.allowedEmails.push('owner@example.com');
+    assert.equal((await revoke(prefix)).status, 204);
+    assert.equal((await fetch(base + '/mcp', { headers: { ...host, Authorization: 'Bearer ' + key } })).status, 401);
+  });
+});
+
+test('MCP tools reuse the scheduler data, paginate, and refuse foreign meeting IDs', async () => {
+  const f = fixture();
+  const owned = dispatchRecord({ state: 'completed', meetingTitle: 'Review', recording: {
+    botId: 'b', recordingId: 'r', timestamp: new Date().toISOString(), storage: { provider: 's3', bucket: 'private', key: 'fixture' },
+  } });
+  const old = dispatchRecord({ botId: 'old', state: 'failed', meetingTitle: 'Earlier', scheduledStart: owned.scheduledStart - 1000, memberInstanceKeys: [] });
+  const foreign = dispatchRecord({ ...owned, botId: 'foreign', payload: { ...owned.payload, botId: 'foreign', userId: 'other-user' } });
+  const pending = dispatchRecord({ botId: 'manual', state: 'queued', source: 'manual', memberInstanceKeys: [] });
+  f.deps.ledger.history = async () => [old, foreign, owned];
+  f.deps.ledger.listDispatches = async () => [old, foreign, owned, pending, { ...foreign, botId: 'foreign-pending', state: 'queued' }];
+  const view = f.deps.runtime.view;
+  f.deps.runtime.view = () => ({ ...view(), groups: [meetingGroup()] });
+  let state = 'ready';
+  let reads = 0;
+  f.deps.transcriptQueue = { get: async () => ({
+    originalState: state, correctionState: 'skipped', latestCorrection: state === 'ready' ? { revisionId: 'published' } : undefined,
+  }) as never };
+  f.deps.transcriptStorage = { readArtifact: async artifact => {
+    reads++;
+    assert.equal(artifact.revisionId, 'published');
+    return Buffer.from(JSON.stringify({ segments: [
+      { id: 'one', start: 0, end: 1, speakerName: 'Ada', words: [], text: 'First line' },
+      { id: 'two', start: 1, end: 2, speakerName: 'Lin', words: [], text: '🙂Second line' },
+    ], paragraphBreaks: [{ segmentId: 'two', offset: 8 }, { segmentId: 'two', offset: 700 }] }));
+  } };
+  await server(f, async url => {
+    const key = await (await fetch(url + '/accounts/mcp-keys', { method: 'POST', headers: {
+      ...host, Cookie: cookie(f), Origin: 'http://localhost:3001', 'X-Scheduler-Request': '1', 'Content-Type': 'application/json',
+    }, body: JSON.stringify({ name: 'Client' }) })).json();
+    const rpc = async (method: string, params?: object) => {
+      const response = await fetch(url + '/mcp', { method: 'POST', headers: { ...host, Authorization: 'Bearer ' + key.key,
+        Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+      assert.equal(response.status, 200);
+      return (await response.json()).result;
+    };
+    const call = async (name: string, args: object) => (await rpc('tools/call', { name, arguments: args })).structuredContent;
+    assert.equal((await rpc('tools/list')).tools.length, 4);
+    assert.deepEqual((await call('list_upcoming_meetings', {})).meetings.map((item: { title: string }) => item.title).sort(), ['Manual Google Meet invitation', 'Meeting']);
+    assert.deepEqual((await call('list_upcoming_meetings', { from: new Date(Date.now() + 3600000).toISOString() })).meetings, []);
+    const first = await call('list_meeting_history', { limit: 1 });
+    assert.equal(first.meetings[0].id, 'b');
+    assert.equal(first.nextOffset, 1);
+    assert.equal((await call('list_meeting_history', { offset: 1 })).meetings[0].id, 'old');
+    assert.equal((await call('list_meeting_history', { title: 'review' })).meetings.length, 1);
+    const details = await call('get_meeting', { id: 'b' });
+    assert.equal(details.meeting.title, 'Review');
+    assert.ok(!JSON.stringify(details).includes(owned.payload.bearerToken));
+    assert.equal((await call('get_meeting', { id: 'foreign' })).status, 'not_found');
+    assert.equal((await call('get_transcript', { id: 'foreign' })).status, 'not_found');
+    assert.equal(reads, 0);
+    const transcript = await call('get_transcript', { id: 'b', limit: 1 });
+    assert.deepEqual(transcript.lines, [{ start: 0, end: 1, speaker: 'Ada', text: 'First line' }]);
+    assert.equal(transcript.nextOffset, 1);
+    const plain = await call('get_transcript', { id: 'b', offset: 1, format: 'text' });
+    assert.equal(plain.text, 'Lin: 🙂Second \n\nline');
+    assert.deepEqual((await call('get_transcript', { id: 'b', offset: 1 })).lines[0].paragraphBreakOffsets, [8]);
+    state = 'running';
+    assert.equal((await call('get_transcript', { id: 'b' })).status, 'processing');
+    state = 'failed';
+    assert.equal((await call('get_transcript', { id: 'b' })).status, 'failed');
+    assert.equal((await call('get_transcript', { id: 'old' })).status, 'none');
+  });
+});
+
+test('MCP Accounts controls create, copy and revoke at desktop and mobile widths', { timeout: 30000 }, async () => {
+  const { chromium } = await import('playwright');
+  const f = fixture();
+  f.deps.config.basePath = '/meeting-bot';
+  const browser = await chromium.launch();
+  try {
+    await server(f, async url => {
+      f.deps.config.baseUrls.push(url);
+      for (const width of [1280, 390]) {
+        const context = await browser.newContext({ viewport: { width, height: 850 }, permissions: ['clipboard-read', 'clipboard-write'] });
+        try {
+          const session = cookie(f);
+          const index = session.indexOf('=');
+          await context.addCookies([{ name: session.slice(0, index), value: session.slice(index + 1), url }]);
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on('pageerror', error => errors.push(error.message));
+          await page.goto(url + '/meeting-bot/accounts');
+          await page.getByText('No API keys yet.').waitFor();
+          await page.getByLabel('Key name').fill('Fixture laptop');
+          await page.getByRole('button', { name: 'Create key' }).click();
+          const key = page.getByLabel('API key', { exact: true });
+          const command = page.getByLabel('Claude Code command');
+          await key.waitFor();
+          assert.ok((await command.inputValue()).includes('/meeting-bot/mcp'));
+          await page.getByRole('button', { name: 'Copy key', exact: true }).click();
+          assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await key.inputValue());
+          await page.getByRole('button', { name: 'Copy command' }).click();
+          assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await command.inputValue());
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+          if (process.env.MCP_SCREENSHOT_DIR) {
+            const screenshotStyle = await page.addStyleTag({ content: '#mcp-key-value, #mcp-key-command { color: transparent !important; background: #e1e5ed !important; }' });
+            try {
+              await page.getByRole('region', { name: 'MCP API keys' }).screenshot({
+                path: join(process.env.MCP_SCREENSHOT_DIR, `mcp-keys-${width}.png`),
+              });
+            } finally { await screenshotStyle.evaluate(node => node.parentNode?.removeChild(node)); }
+          }
+          await page.getByRole('button', { name: 'Done' }).click();
+          assert.equal(await key.inputValue(), '');
+          await page.reload();
+          await page.getByRole('button', { name: 'Revoke key Fixture laptop' }).waitFor();
+          assert.equal(await key.inputValue(), '');
+          page.once('dialog', dialog => { void dialog.accept(); });
+          await page.getByRole('button', { name: 'Revoke key Fixture laptop' }).click();
+          await page.getByText('No API keys yet.').waitFor();
+          assert.deepEqual(errors, []);
+        } finally { await context.close(); }
+      }
+    });
+  } finally { await browser.close(); }
 });
