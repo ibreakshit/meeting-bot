@@ -232,7 +232,7 @@ return true
 `, [jobId]));
   }
   async isIdle(): Promise<boolean> {
-    return Boolean(await this.client.eval(`return redis.call('LLEN', KEYS[1]) == 0 and redis.call('ZCARD', KEYS[2]) == 0`, { keys: [this.keys[1], this.keys[2]], arguments: [] }));
+    return Boolean(await this.client.eval('return redis.call(\'LLEN\', KEYS[1]) == 0 and redis.call(\'ZCARD\', KEYS[2]) == 0', { keys: [this.keys[1], this.keys[2]], arguments: [] }));
   }
   async listPublished(): Promise<TranscriptManifest[]> {
     const jobs = await this.client.hVals(this.keys[0]);
