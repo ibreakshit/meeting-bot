@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add paragraph breaks to long transcript turns in the dashboard and downloads, with an idle-queue command to reformat published revisions.
 - Read upcoming meetings, history, details, and transcripts over MCP using revocable API keys created in Accounts.
 - Join scheduled meetings immediately from the dashboard, with live queue and activity status.
 - Re-label a stored Google Meet transcript through an operator command, with revision rollback.

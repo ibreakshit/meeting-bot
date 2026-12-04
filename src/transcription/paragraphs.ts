@@ -149,12 +149,21 @@ export function formatParagraphDownloads(segments: TranscriptSegment[], breaks: 
   // uniquely matching payload line, preserving cue timestamps and numbering.
   const reflow = (content: string, plain: boolean) => {
     const lines = content.split('\n');
+    const payload = new Set<number>();
+    if (!plain) {
+      let cue = false;
+      lines.forEach((line, index) => {
+        if (!line.trim()) cue = false;
+        else if (/^\d[\d:. ,]* --> \d/u.test(line)) cue = true;
+        else if (cue) payload.add(index);
+      });
+    }
     for (const segment of segments) {
       const offsets = byId.get(segment.id);
       const text = segment.text.trim();
       if (!offsets || !text) continue;
       const matches = lines.flatMap((line, index) => {
-        if (!plain && !(lines[index - 1]?.includes(' --> ') || (index > 1 && lines[index - 2]?.includes(' --> ') && lines[index - 1]))) return [];
+        if (!plain && !payload.has(index)) return [];
         const position = line.indexOf(text);
         return position >= 0 && position === line.lastIndexOf(text) ? [{ index, position }] : [];
       });
@@ -165,7 +174,12 @@ export function formatParagraphDownloads(segments: TranscriptSegment[], breaks: 
       let line = lines[index];
       for (const offset of [...offsets].reverse()) {
         if (offset <= leading) {
-          if (plain && index > 0 && lines[index - 1]) line = '\n' + line;
+          const prefix = line.slice(0, position).trim();
+          if (prefix && !/^\[[^\]]+\]$/u.test(prefix)) {
+            line = line.slice(0, position).trimEnd() + (plain ? '\n\n' : '\n') + line.slice(position);
+          } else if (plain && index > 0 && lines[index - 1]) {
+            line = '\n' + line;
+          }
           continue;
         }
         const at = position + points.slice(leading, offset).join('').length;
