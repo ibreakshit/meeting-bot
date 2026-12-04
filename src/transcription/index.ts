@@ -35,13 +35,14 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
         const dependencies = { queue, storage: storage(), signal: abort.signal };
         for (const job of await queue.listPublished()) {
           abort.signal.throwIfAborted();
+          if (!job.original) continue;
           const identity = { jobId: job.jobId, botId: job.source.botId, title: job.source.calendarContext?.title };
           try {
             if (!await queue.isIdle()) {
               console.log(JSON.stringify({ ...identity, status: 'skipped', reason: 'queue busy' }));
               continue;
             }
-            const result = await relabelTranscript(job.jobId, job.original!.revisionId, dependencies, undefined, true);
+            const result = await relabelTranscript(job.jobId, job.original.revisionId, dependencies, undefined, true);
             console.log(JSON.stringify({ ...identity, ...result }));
           } catch (error) {
             abort.signal.throwIfAborted();
