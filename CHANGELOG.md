@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Read upcoming meetings, history, details, and transcripts over MCP using revocable API keys created in Accounts.
 - Join scheduled meetings immediately from the dashboard, with live queue and activity status.
 - Re-label a stored Google Meet transcript through an operator command, with revision rollback.
 - Delete meetings, recordings, and transcripts from History, with confirmation and retry support.

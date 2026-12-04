@@ -1,3 +1,4 @@
+import type { McpKey } from './mcpKeys';
 import type { CalendarContext } from '../lib/meetingContext';
 import type { MeetingJoinRedisParams } from '../app/common';
 
@@ -66,6 +67,7 @@ export interface SchedulerState {
   overrides: Record<string, OverrideAction>;
   overrideRevision: number;
   botSettings?: BotSettings;
+  mcpKeys?: McpKey[];
 }
 
 export interface JoinLink {

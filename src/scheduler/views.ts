@@ -1,3 +1,5 @@
+import { renderMcpKeys } from './mcpKeyView';
+import { groupDispatches, manualTitle, meetingTitle, pendingDispatch, scheduleGroup, visibleHistory } from './meetingRead';
 import { joinNowMember } from './group';
 import { parseJoinLink } from './links';
 import { deleteMeetingUI } from './meetingDeletionView';
@@ -517,10 +519,6 @@ function diagnostic(value: unknown, config?: SchedulerConfig): string {
   for (const secret of secrets) if (secret) message = message.split(secret).join('[redacted]');
   return escape(message);
 }
-function manualTitle(dispatch: DispatchRecord): string {
-  const provider = dispatch.payload.provider;
-  return `Manual ${provider === 'google' ? 'Google Meet' : provider === 'microsoft' ? 'Microsoft Teams' : provider === 'zoom' ? 'Zoom' : 'meeting'} invitation`;
-}
 function dispatchDetails(dispatch: DispatchRecord, config?: SchedulerConfig, meetingView = false): string {
   if (dispatch.deleting) return `<p class="notice">Deletion incomplete. <a href="${escape(config?.basePath || '')}/history">Retry in History</a>.</p>`;
   const state = dispatch.outcome?.conflict ? 'Conflicting results - unknown' : dispatch.outcome?.status === 'completed' ? 'Recording uploaded' : dispatch.outcome?.status === 'failed' ? 'Permanent failure' : dispatch.state === 'picked_up' ? 'Picked up' : dispatch.state === 'removed' && /ended|expired|missed/.test(dispatch.reason || '') ? 'Missed before pickup' : dispatch.state;
@@ -566,7 +564,7 @@ export function joinNowStatus(group: MeetingGroup, dispatches: DispatchRecord[])
   const link = joinNowMember(group)?.link;
   if (!link) return undefined;
   for (const dispatch of dispatches) {
-    if (!['queued', 'picked_up', 'unknown'].includes(dispatch.state) ||
+    if (!pendingDispatch(dispatch) ||
       (dispatch.outcome && dispatch.outcome.status !== 'unknown')) continue;
     const statuses = dispatch.attempts?.at(-1)?.status || [];
     const sameOccurrence = dispatch.memberInstanceKeys.some(key => group.memberKeys.includes(key));
@@ -583,9 +581,8 @@ export function joinNowStatus(group: MeetingGroup, dispatches: DispatchRecord[])
 
 export function renderScheduleRow(group: MeetingGroup, records: DispatchRecord[], config: SchedulerConfig, dispatches = records): string {
   const basePath = config.basePath || '';
-  const provider = (group.primary?.link || group.members.find(member => member.link)?.link)?.provider;
-  const platform = provider === 'google' ? 'Google Meet' : provider === 'microsoft' ? 'Microsoft Teams' : provider === 'zoom' ? 'Zoom' : 'No supported platform';
-  const title = [...new Set(group.members.map(member => member.event.summary || 'Untitled meeting'))].join(' / ');
+  const { title, link, platform } = scheduleGroup(group);
+  const provider = link?.provider;
   const calendars = [...new Set(group.members.map(member => member.calendarSummary))];
   const overrideUrl = `${basePath}/groups/${encodeURIComponent(group.id)}/override`;
   const ended = group.end > 0 && group.end <= Date.now();
@@ -613,12 +610,12 @@ export function renderSchedule(state: SchedulerState, view: RuntimeView, dispatc
   }).join('');
   const visible = new Set<string>();
   const rows = [...view.groups].sort((a, b) => a.start - b.start || a.id.localeCompare(b.id)).map(group => {
-    const records = dispatches.filter(dispatch => dispatch.memberInstanceKeys.some(key => group.memberKeys.includes(key)));
+    const records = groupDispatches(group, dispatches);
     records.forEach(dispatch => visible.add(dispatch.botId));
     return renderScheduleRow(group, records, config, dispatches);
   }).join('');
-  const manual = dispatches.filter(dispatch => dispatch.source === 'manual' && !visible.has(dispatch.botId) && ['queued', 'picked_up', 'unknown'].includes(dispatch.state)).sort((a, b) => b.pushedAt - a.pushedAt).map(dispatch => `<article class="card"><h2>${escape(manualTitle(dispatch))}</h2><p class="muted">Invited ${when(dispatch.pushedAt)}</p>${dispatchDetails(dispatch, config)}</article>`).join('');
-  const retained = dispatches.filter(dispatch => dispatch.source !== 'manual' && !visible.has(dispatch.botId) && ['picked_up', 'unknown', 'queued'].includes(dispatch.state)).map(dispatch => `<article class="card"><h2>Retained execution</h2><p class="muted">The calendar event is no longer in this schedule.</p><p>${when(dispatch.scheduledStart)} - ${when(dispatch.scheduledEnd)}</p>${dispatchDetails(dispatch, config)}</article>`).join('');
+  const manual = dispatches.filter(dispatch => dispatch.source === 'manual' && !visible.has(dispatch.botId) && pendingDispatch(dispatch)).sort((a, b) => b.pushedAt - a.pushedAt).map(dispatch => `<article class="card"><h2>${escape(manualTitle(dispatch))}</h2><p class="muted">Invited ${when(dispatch.pushedAt)}</p>${dispatchDetails(dispatch, config)}</article>`).join('');
+  const retained = dispatches.filter(dispatch => dispatch.source !== 'manual' && !visible.has(dispatch.botId) && pendingDispatch(dispatch)).map(dispatch => `<article class="card"><h2>Retained execution</h2><p class="muted">The calendar event is no longer in this schedule.</p><p>${when(dispatch.scheduledStart)} - ${when(dispatch.scheduledEnd)}</p>${dispatchDetails(dispatch, config)}</article>`).join('');
   const empty = `<section class="empty">${icon('calendar')}<h2>No upcoming meetings</h2><p>Your next 24 hours are clear. Meetings from watched calendars appear here automatically.</p><a class="button" href="${escape(basePath)}/accounts">Manage calendars</a></section>`;
   return layout('Schedule', '', `<div class="schedule-layout"><section class="agenda" aria-label="Upcoming meetings"><div class="intro"><h1>Schedule</h1><p class="page-date">${agendaTime(now, 'date')}</p></div><div class="agenda-content">${banners}${manual ? `<section aria-label="Manual invitations"><h2>Manual invitations</h2>${manual}</section>` : ''}<div class="agenda-heading"><h2>Next 24 hours <span class="muted">· <span data-timezone>UTC</span></span></h2><small>Refreshes every 30 seconds</small></div>${rows || empty}${retained ? `<h2 class="retained-heading">Ongoing and retained executions</h2>${retained}` : ''}</div></section><aside class="worker-panel" aria-label="Bot availability"><h2>Bot availability</h2><ul class="worker-list">${workers || '<li class="muted">No workers configured</li>'}</ul><div class="queue-summary" aria-label="Queued meetings"><strong>${view.queueDepth}</strong><span>meetings queued</span></div><p class="queue-explanation">When all workers are busy, additional meetings wait in the queue until a worker is free.</p><a class="button primary" href="${escape(basePath)}/accounts">Manage calendars</a><p class="muted capacity-note">${config.workers.length} ${config.workers.length === 1 ? 'worker' : 'workers'} configured · One meeting per worker</p></aside></div>`, true, basePath);
 }
@@ -674,8 +671,7 @@ function processingBadge(progress: RecordingProgress | undefined): string | unde
 }
 
 function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig, progress?: RecordingProgress): string {
-  const provider = { google: 'Google Meet', microsoft: 'Microsoft Teams', zoom: 'Zoom' }[dispatch.payload.provider];
-  const title = dispatch.meetingTitle?.trim() || (dispatch.source === 'manual' ? manualTitle(dispatch) : provider);
+  const title = meetingTitle(dispatch);
   const result = historyResult(dispatch, config);
   const deleteReason = dispatch.deleting ? '' : progress?.videoState === 'encoding' ? 'Recording is compressing.'
     : progress?.videoState === 'uploading' ? 'Recording is uploading.'
@@ -712,8 +708,7 @@ function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig, progre
 }
 
 export function renderHistoryRows(dispatches: DispatchRecord[], config?: SchedulerConfig, progress?: ReadonlyMap<string, RecordingProgress>): string {
-  const cutoff = Date.now() - 7 * 86400000;
-  const rows = dispatches.filter(dispatch => dispatch.deleting || dispatch.pushedAt >= cutoff).sort((a, b) => b.pushedAt - a.pushedAt)
+  const rows = visibleHistory(dispatches).sort((a, b) => b.pushedAt - a.pushedAt)
     .map(dispatch => historyEntry(dispatch, config, progress?.get(dispatch.botId))).join('');
   return rows || `<section class="empty">${icon('clock')}<h2>No execution history yet</h2><p>Completed meetings appear here as their recordings are processed.</p><a class="button" href="${escape(config?.basePath || '')}/">View schedule</a></section>`;
 }
@@ -729,7 +724,7 @@ export function renderHistory(dispatches: DispatchRecord[], config?: SchedulerCo
 }
 export function renderAccounts(state: SchedulerState, basePath = ''): string {
   // Older saved calendars lack Google's primary flag; their primary calendar ID is the account email.
-  return layout('Accounts', 'Check calendars to sync events and automatically record eligible meetings.', `<div class="actions accounts-actions">${control('Connect account', `${basePath}/auth/connect`, undefined, true)}</div>${state.accounts.map(account => `<section class="card account-card"><div class="rowhead"><div class="account-identity">${icon('users')}<div><h2>${escape(account.email)}</h2><p class="muted">${account.needsReconnect ? 'Reconnect required. Cached meetings cannot join.' : 'Connected Google account'}</p></div></div>${control('Disconnect', `${basePath}/accounts/${encodeURIComponent(account.id)}/disconnect`)}</div>${account.needsReconnect ? control('Reconnect account', `${basePath}/auth/connect`) : ''}${state.calendars.filter(calendar => calendar.accountId === account.id).map((calendar, index) => `<div class="calendar"><input type="checkbox" id="calendar-${escape(account.id)}-${index}" data-account="${escape(account.id)}" data-calendar="${escape(calendar.id)}"${calendar.watched ? ' checked' : ''}><label for="calendar-${escape(account.id)}-${index}">${escape(calendar.summary)}${calendar.primary === true || (calendar.primary === undefined && calendar.id.toLowerCase() === account.email.toLowerCase()) ? ' <span class="badge">Default calendar</span>' : ''}<small>${escape(calendar.timeZone)}${calendar.watched && !calendar.verified ? ' · Waiting for fresh events' : ''}</small></label></div>`).join('') || '<p class="muted">No readable calendars were returned.</p>'}</section>`).join('') || '<section class="card empty"><h2>Connect your first account</h2><p class="muted">Calendars start unwatched. Select the ones you want to record.</p></section>'}<p class="notice">Connecting an account adds its verified email to meeting owner identities. Dashboard access follows the configured owner allowlist.</p>`, false, basePath);
+  return layout('Accounts', 'Check calendars to sync events and automatically record eligible meetings.', `<div class="actions accounts-actions">${control('Connect account', `${basePath}/auth/connect`, undefined, true)}</div>${state.accounts.map(account => `<section class="card account-card"><div class="rowhead"><div class="account-identity">${icon('users')}<div><h2>${escape(account.email)}</h2><p class="muted">${account.needsReconnect ? 'Reconnect required. Cached meetings cannot join.' : 'Connected Google account'}</p></div></div>${control('Disconnect', `${basePath}/accounts/${encodeURIComponent(account.id)}/disconnect`)}</div>${account.needsReconnect ? control('Reconnect account', `${basePath}/auth/connect`) : ''}${state.calendars.filter(calendar => calendar.accountId === account.id).map((calendar, index) => `<div class="calendar"><input type="checkbox" id="calendar-${escape(account.id)}-${index}" data-account="${escape(account.id)}" data-calendar="${escape(calendar.id)}"${calendar.watched ? ' checked' : ''}><label for="calendar-${escape(account.id)}-${index}">${escape(calendar.summary)}${calendar.primary === true || (calendar.primary === undefined && calendar.id.toLowerCase() === account.email.toLowerCase()) ? ' <span class="badge">Default calendar</span>' : ''}<small>${escape(calendar.timeZone)}${calendar.watched && !calendar.verified ? ' · Waiting for fresh events' : ''}</small></label></div>`).join('') || '<p class="muted">No readable calendars were returned.</p>'}</section>`).join('') || '<section class="card empty"><h2>Connect your first account</h2><p class="muted">Calendars start unwatched. Select the ones you want to record.</p></section>'}<p class="notice">Connecting an account adds its verified email to meeting owner identities. Dashboard access follows the configured owner allowlist.</p>${renderMcpKeys(escape(`${basePath}/accounts/mcp-keys`))}`, false, basePath);
 }
 
 export function renderBotSettings(settings: BotSettings, basePath = ''): string {

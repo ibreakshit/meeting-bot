@@ -1,6 +1,9 @@
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { meetingMcp } from './mcp';
+import { mcpKeys } from './mcpKeys';
 import { MeetingDeletionError } from './queue';
 import { recordingProgress } from './processing';
-import { createTranscriptHandlers } from './transcripts';
+import { createTranscriptHandlers, createTranscriptReader } from './transcripts';
 import type { TranscriptQueue } from '../transcription/queue';
 import type { TranscriptStorage } from '../transcription/storage';
 import express, { ErrorRequestHandler, Request, RequestHandler, Response } from 'express';
@@ -70,7 +73,13 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
   const sessionCookieName = `scheduler_session${cookieSuffix}`;
   const oauthCookieName = `scheduler_oauth${cookieSuffix}`;
   app.disable('x-powered-by');
-  const allowed = new Set(config.allowedEmails.map(normalizeEmail));
+  const allowed = (email: string) => config.allowedEmails.some(value => normalizeEmail(value) === email);
+  // All allowed Google logins share this scheduler's configured recording identity.
+  const visible = (records: DispatchRecord[]) => records.filter(record => record.payload.userId === config.userId);
+  const dispatches = async () => visible(await ledger.listDispatches());
+  const history = async () => visible(await ledger.history());
+  const progress = (record: DispatchRecord) => recordingProgress(record, config, deps.transcriptQueue);
+  const keys = mcpKeys(store);
   // Resolve only a configured origin with the exact request Host. Forwarded headers cannot select a callback destination.
   const origin = (req: Request): string | undefined => {
     const matches = config.baseUrls.filter(base => new URL(base).host === req.get('Host'));
@@ -83,8 +92,9 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
   const guard: RequestHandler = (req, res, next) => {
     const owner = session(req);
     if (!owner) { res.status(401).type('html').send(`<!doctype html><html lang="en"><title>Sign in</title><main><h1>Meeting scheduler</h1><p>Sign in with your allowed owner account.</p><a href="${dashboardPath('/auth/login')}">Sign in with Google</a></main></html>`); return; }
-    if (!allowed.has(owner.email)) { res.status(403).send('Owner access required'); return; }
+    if (!allowed(owner.email)) { res.status(403).send('Owner access required'); return; }
     if (!origin(req)) { res.status(400).send('Unknown dashboard origin'); return; }
+    res.locals.ownerEmail = owner.email;
     next();
   };
   const postGuard: RequestHandler = (req, res, next) => {
@@ -141,13 +151,13 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
     if (state.flow === 'connect') {
       const owner = session(req);
       if (!owner) return res.status(401).send('Owner session required');
-      if (!allowed.has(owner.email) || state.owner !== owner.email) return res.status(403).send('Initiating owner session required');
+      if (!allowed(owner.email) || state.owner !== owner.email) return res.status(403).send('Initiating owner session required');
     }
     const identity = await google.completeOAuth(req.query.code, `${base}${dashboardPath('/auth/callback')}`);
     if (!text(identity.email) || !text(identity.id)) return res.status(403).send('Verified Google identity required');
     if (state.flow === 'login') {
       const email = normalizeEmail(identity.email);
-      if (!allowed.has(email)) return res.status(403).send('Owner access required');
+      if (!allowed(email)) return res.status(403).send('Owner access required');
       setCookie(res, sessionCookieName, crypto.signCookie({ email }, 7 * 86400), base, 7 * 86400);
       res.redirect(dashboardPath('/')); return;
     }
@@ -165,14 +175,14 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
     });
     await runtime.tick(); res.redirect(dashboardPath('/accounts'));
   }));
-  dashboard.get('/', guard, asyncRoute(async (_req, res) => res.type('html').send(renderSchedule(store.read(), runtime.view(), await ledger.listDispatches(), config))));
+  dashboard.get('/', guard, asyncRoute(async (_req, res) => res.type('html').send(renderSchedule(store.read(), runtime.view(), await dispatches(), config))));
   dashboard.get('/history', guard, asyncRoute(async (req, res) => {
-    const records = await ledger.history();
-    const progress = new Map(await Promise.all(records.map(async record =>
-      [record.botId, await recordingProgress(record, config, deps.transcriptQueue)] as const)));
+    const records = await history();
+    const processing = new Map(await Promise.all(records.map(async record =>
+      [record.botId, await progress(record)] as const)));
     res.set('Cache-Control', 'private, no-store').type('html');
-    if (req.query.list === '1') return res.send(renderHistoryRows(records, config, progress));
-    res.send(renderHistory(records, config, await ledger.diagnostics?.() || [], progress));
+    if (req.query.list === '1') return res.send(renderHistoryRows(records, config, processing));
+    res.send(renderHistory(records, config, await ledger.diagnostics?.() || [], processing));
   }));
   dashboard.post('/history/:botId/delete', guard, postGuard, asyncRoute(async (req, res) => {
     if (!deps.deleteMeeting) return res.status(503).json({ error: 'Meeting deletion is unavailable.' });
@@ -183,6 +193,21 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
       if (error instanceof MeetingDeletionError) return res.status(error.status).json({ error: error.message });
       throw error;
     }
+  }));
+  dashboard.get('/accounts/mcp-keys', guard, (_req, res) => res.json(keys.list(res.locals.ownerEmail)));
+  dashboard.post('/accounts/mcp-keys', guard, postGuard, express.json({ limit: '2kb' }), asyncRoute(async (req, res) => {
+    const name: unknown = req.body?.name;
+    if (!text(name, 80) || /[\u0000-\u001f\u007f-\u009f]/.test(name)) return res.status(400).json({ error: 'Enter a key name of up to 80 characters.' });
+    const created = await keys.create(res.locals.ownerEmail, config.userId, name.trim());
+    if (!created) return res.status(409).json({ error: 'Could not create a key. Revoke an unused key and try again.' });
+    const endpoint = origin(req) + dashboardPath('/mcp');
+    res.status(201).json({ ...created, command: `claude mcp add --transport http meeting-bot "${endpoint}" --header "Authorization: Bearer ${created.key}"` });
+  }));
+  dashboard.post('/accounts/mcp-keys/:prefix/revoke', guard, postGuard, asyncRoute(async (req, res) => {
+    if (!/^mbk_[a-f0-9]{16}$/.test(req.params.prefix) || !(await keys.revoke(res.locals.ownerEmail, req.params.prefix))) {
+      return res.status(404).json({ error: 'Key unavailable.' });
+    }
+    return res.status(204).end();
   }));
   dashboard.get('/accounts', guard, (_req, res) => res.type('html').send(renderAccounts(store.read(), basePath)));
   dashboard.get('/bot-settings', guard, (_req, res) => res.type('html').send(renderBotSettings(getBotSettings(store.read(), config.botName), basePath)));
@@ -220,16 +245,50 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
     await runtime.tick();
     res.json({ success: true });
   }));
-  const getRecording = async (botId: string) => (await ledger.listDispatches())
+  const getRecording = async (botId: string) => (await dispatches())
     .find(record => record.botId === botId && !record.deleting)?.recording;
-  if (deps.transcriptQueue && deps.transcriptStorage) {
-    const handlers = createTranscriptHandlers({ bucket: config.s3.bucket, transcriptQueue: deps.transcriptQueue, transcriptStorage: deps.transcriptStorage,
-      getRecording });
+  const transcriptDependencies = deps.transcriptQueue && deps.transcriptStorage ? {
+    bucket: config.s3.bucket, transcriptQueue: deps.transcriptQueue, transcriptStorage: deps.transcriptStorage, getRecording,
+  } : undefined;
+  const transcript = transcriptDependencies && createTranscriptReader(transcriptDependencies);
+  if (transcriptDependencies && transcript) {
+    const handlers = createTranscriptHandlers(transcriptDependencies, transcript);
     dashboard.get('/recordings/:botId/transcript', guard, handlers.view);
     dashboard.get('/recordings/:botId/transcript/download', guard, handlers.download);
   }
+  const authenticateMcp: RequestHandler = (req, res, next) => {
+    keys.authenticate(req.get('Authorization'), config.userId, allowed).then(auth => {
+      if (!auth) {
+        res.set('WWW-Authenticate', 'Bearer').status(401).json({ error: 'Unauthorized' });
+        return;
+      }
+      if (auth.limited) {
+        res.set('Retry-After', String(auth.retryAfter)).status(429).json({ error: 'Too many requests' });
+        return;
+      }
+      if (!origin(req) || (req.get('Origin') && req.get('Origin') !== origin(req))) {
+        res.status(403).json({ error: 'Invalid origin' });
+        return;
+      }
+      res.locals.mcpPrefix = auth.prefix;
+      next();
+    }).catch(next);
+  };
+  dashboard.post('/mcp', authenticateMcp, express.json({ limit: '16kb' }), asyncRoute(async (req, res) => {
+    if (Array.isArray(req.body)) return res.status(400).json({
+      jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batch requests are unsupported' },
+    });
+    const server = meetingMcp({ dispatches, history, schedule: () => runtime.view(), progress,
+      transcript: async id => transcript?.read(id) }, res.locals.mcpPrefix);
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.once('close', () => { void server.close().catch(() => undefined); });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  }));
+  dashboard.all('/mcp', authenticateMcp, (_req, res) => res.set('Allow', 'POST').status(405)
+    .json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Method not allowed' } }));
   dashboard.get('/recordings/:botId/processing', guard, asyncRoute(async (req, res) => {
-    const record = (await ledger.listDispatches()).find(item => item.botId === req.params.botId);
+    const record = (await dispatches()).find(item => item.botId === req.params.botId);
     if (!record) return res.status(404).json({ error: 'Meeting unavailable' });
     res.json(await recordingProgress(record, config, deps.transcriptQueue));
   }));
