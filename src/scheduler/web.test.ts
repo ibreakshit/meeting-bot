@@ -1105,8 +1105,8 @@ test('MCP tools reuse the scheduler data, paginate, and refuse foreign meeting I
     assert.equal(artifact.revisionId, 'published');
     return Buffer.from(JSON.stringify({ segments: [
       { id: 'one', start: 0, end: 1, speakerName: 'Ada', words: [], text: 'First line' },
-      { id: 'two', start: 1, end: 2, speakerName: 'Lin', words: [], text: 'Second line' },
-    ] }));
+      { id: 'two', start: 1, end: 2, speakerName: 'Lin', words: [], text: '🙂Second line' },
+    ], paragraphBreaks: [{ segmentId: 'two', offset: 8 }, { segmentId: 'two', offset: 700 }] }));
   } };
   await server(f, async url => {
     const key = await (await fetch(url + '/accounts/mcp-keys', { method: 'POST', headers: {
@@ -1138,7 +1138,8 @@ test('MCP tools reuse the scheduler data, paginate, and refuse foreign meeting I
     assert.deepEqual(transcript.lines, [{ start: 0, end: 1, speaker: 'Ada', text: 'First line' }]);
     assert.equal(transcript.nextOffset, 1);
     const plain = await call('get_transcript', { id: 'b', offset: 1, format: 'text' });
-    assert.equal(plain.text, 'Lin: Second line');
+    assert.equal(plain.text, 'Lin: 🙂Second \n\nline');
+    assert.deepEqual((await call('get_transcript', { id: 'b', offset: 1 })).lines[0].paragraphBreakOffsets, [8]);
     state = 'running';
     assert.equal((await call('get_transcript', { id: 'b' })).status, 'processing');
     state = 'failed';

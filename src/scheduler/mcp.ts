@@ -110,13 +110,29 @@ export function meetingMcp(read: MeetingReads, prefix: string) {
       return { body: { status: 'revision_changed', message: 'The published transcript changed. Start again at offset 0.' }, count: 0 };
     }
     // Split large segments so both response formats stay bounded without dropping transcript text.
+    const breaksBySegment = new Map<string, number[]>();
+    for (const { segmentId, offset } of transcript.paragraphBreaks || []) {
+      const offsets = breaksBySegment.get(segmentId) || [];
+      offsets.push(offset);
+      breaksBySegment.set(segmentId, offsets);
+    }
     const all = transcript.segments.flatMap(segment => {
       const speaker = (segment.speakerName || segment.speaker || 'Unknown').slice(0, 256);
-      return (segment.text.match(/[\s\S]{1,1000}/gu) || ['']).map(text => ({ start: segment.start ?? null, end: segment.end ?? null, speaker, text }));
+      const breaks = [...new Set(breaksBySegment.get(segment.id))].sort((a, b) => a - b);
+      return (segment.text.match(/[\s\S]{1,1000}/gu) || ['']).map((text, index) => {
+        const start = index * 1000;
+        const paragraphBreakOffsets = breaks.filter(offset => offset >= start && offset < start + 1000).map(offset => offset - start);
+        return { start: segment.start ?? null, end: segment.end ?? null, speaker, text,
+          ...(paragraphBreakOffsets.length ? { paragraphBreakOffsets } : {}) };
+      });
     });
     const lines = all.slice(offset, offset + limit);
     return { body: { status: 'ready', revision: transcript.selectedRevision, version: transcript.selectedVersion,
-      nextOffset: nextOffset(offset, lines.length, all.length), ...(format === 'text' ? { text: lines.map(line => `${line.speaker}: ${line.text}`).join('\n') } : { lines }) }, count: lines.length };
+      nextOffset: nextOffset(offset, lines.length, all.length), ...(format === 'text' ? { text: lines.map(line => {
+        const points = Array.from(line.text);
+        for (const offset of [...(line.paragraphBreakOffsets || [])].reverse()) points.splice(offset, 0, '\n\n');
+        return `${line.speaker}: ${points.join('')}`;
+      }).join('\n') } : { lines }) }, count: lines.length };
   }));
   return server;
 }

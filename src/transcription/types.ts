@@ -26,7 +26,9 @@ export interface TranscriptManifest extends TranscriptJob {
   original?: ArtifactManifest; latestCorrection?: ArtifactManifest;
   revisions: ArtifactManifest[]; warnings: string[]; error?: string; nextAttemptAt?: number;
 }
+export interface TranscriptParagraphBreak { segmentId: string; offset: number }
 export interface TranscriptView {
+  paragraphBreaks?: TranscriptParagraphBreak[];
   originalState: TranscriptManifest['originalState']; correctionState: TranscriptManifest['correctionState'];
   correctedAvailable?: boolean;
   selectedVersion: TranscriptVersion; selectedRevision?: string; fallback: boolean;

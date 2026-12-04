@@ -2,16 +2,16 @@ import type { RequestHandler } from 'express';
 import { transcriptJobId } from '../transcription/queue';
 import type { TranscriptQueue } from '../transcription/queue';
 import type { TranscriptStorage } from '../transcription/storage';
-import type { AppliedCorrection, TranscriptFormat, TranscriptSegment, TranscriptVersion, TranscriptView } from '../transcription/types';
+import type { AppliedCorrection, TranscriptFormat, TranscriptParagraphBreak, TranscriptSegment, TranscriptVersion, TranscriptView } from '../transcription/types';
 import type { StoredRecording } from './types';
 
 interface TranscriptDependencies {
   bucket: string; getRecording(botId: string): Promise<StoredRecording | undefined | null>;
   transcriptQueue: Pick<TranscriptQueue, 'get'>; transcriptStorage: Pick<TranscriptStorage, 'readArtifact'>;
 }
-function validateDisplay(value: unknown): { segments: TranscriptSegment[]; corrections: AppliedCorrection[] } {
+function validateDisplay(value: unknown) {
   if (!value || typeof value !== 'object') throw new Error('Invalid transcript display');
-  const display = value as { segments: TranscriptSegment[]; corrections?: AppliedCorrection[] };
+  const display = value as { segments: TranscriptSegment[]; corrections?: AppliedCorrection[]; paragraphBreaks?: TranscriptParagraphBreak[] };
   if (!Array.isArray(display.segments) || display.segments.length > 100000) throw new Error('Invalid transcript segments');
   const ids = new Set<string>();
   const segments = display.segments.map(segment => {
@@ -27,7 +27,17 @@ function validateDisplay(value: unknown): { segments: TranscriptSegment[]; corre
     if (!segment || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) || range.start < 0 || range.end <= range.start || range.end > Array.from(segment.text).length || typeof patch.original !== 'string' || typeof patch.replacement !== 'string' || Array.from(segment.text).slice(range.start, range.end).join('') !== patch.replacement) throw new Error('Invalid correction display range');
     return { id: patch.id, segmentId: patch.segmentId, start: patch.start, end: patch.end, original: patch.original, replacement: patch.replacement, evidence: [], correctedRange: range };
   });
-  return { segments, corrections };
+  // Older revisions lack formatting metadata. Preserve usable segments if optional breaks are malformed.
+  const lengths = new Map<string, number>();
+  const byId = new Map(segments.map(segment => [segment.id, segment]));
+  const paragraphBreaks = Array.isArray(display.paragraphBreaks) ? display.paragraphBreaks.filter(item => {
+    const segment = item && byId.get(item.segmentId);
+    if (!segment || !Number.isSafeInteger(item.offset) || item.offset < 0) return false;
+    const length = lengths.get(segment.id) ?? Array.from(segment.text).length;
+    lengths.set(segment.id, length);
+    return item.offset < length;
+  }) : [];
+  return { segments, corrections, paragraphBreaks };
 }
 export function createTranscriptReader(deps: TranscriptDependencies) {
   async function lookup(botId: string, version: unknown) {
@@ -44,10 +54,10 @@ export function createTranscriptReader(deps: TranscriptDependencies) {
     const found = await lookup(botId, version);
     if (!found.manifest) return undefined;
     const { manifest, selected } = found;
-    const display = selected ? validateDisplay(JSON.parse((await deps.transcriptStorage.readArtifact(selected, 'display')).toString('utf8'))) : { segments: [], corrections: [] };
+    const display = selected ? validateDisplay(JSON.parse((await deps.transcriptStorage.readArtifact(selected, 'display')).toString('utf8'))) : { segments: [], corrections: [], paragraphBreaks: [] };
     return { correctedAvailable: Boolean(manifest.latestCorrection), originalState: manifest.originalState, correctionState: manifest.correctionState,
       selectedVersion: found.version || 'original', selectedRevision: selected?.revisionId, fallback: Boolean(found.fallback),
-      segments: display.segments, corrections: found.version === 'corrected' ? display.corrections : [], warnings: manifest.warnings, error: manifest.error };
+      segments: display.segments, ...(display.paragraphBreaks.length ? { paragraphBreaks: display.paragraphBreaks } : {}), corrections: found.version === 'corrected' ? display.corrections : [], warnings: manifest.warnings, error: manifest.error };
   }
   return { lookup, read };
 }
