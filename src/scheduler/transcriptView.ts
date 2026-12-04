@@ -116,6 +116,11 @@ function render(view) {
   if (correctionReady && !view.corrections.length) states.push('No corrections made');
   states.push(...(view.warnings || [])); status.textContent = states.join('\\n');
   const fragment = document.createDocumentFragment();
+  const breakOffsets = new Map();
+  for (const point of view.paragraphBreaks || []) {
+    if (!breakOffsets.has(point.segmentId)) breakOffsets.set(point.segmentId, []);
+    breakOffsets.get(point.segmentId).push(point.offset);
+  }
   let paragraph, previousSpeaker, previousText = '';
   for (const segment of view.segments) {
     // Keep source segments intact for correction offsets; only group their display.
@@ -127,21 +132,30 @@ function render(view) {
       paragraph = document.createElement('p'); section.append(paragraph); fragment.append(section);
       previousText = '';
     }
-    if (previousText && segment.text && !/\s$/.test(previousText) && !/^\s/.test(segment.text) && !',.;:!?，。！？、)]}'.includes(segment.text[0])) paragraph.append(document.createTextNode(' '));
+    if (previousText && segment.text && !/\\s$/.test(previousText) && !/^\\s/.test(segment.text) && !',.;:!?，。！？、)]}'.includes(segment.text[0])) paragraph.append(document.createTextNode(' '));
     const points = Array.from(segment.text); let end = 0;
+    const offsets = breakOffsets.get(segment.id) || [];
+    function appendText(target, start, finish) {
+      for (const offset of offsets) {
+        if (offset < start || offset >= finish) continue;
+        target.append(document.createTextNode(points.slice(start, offset).join('') + '\\n\\n'));
+        start = offset;
+      }
+      target.append(document.createTextNode(points.slice(start, finish).join('')));
+    }
     const patches = view.corrections.filter(patch => patch.correctedRange.segmentId === segment.id).sort((a,b) => a.correctedRange.start - b.correctedRange.start);
     for (const patch of patches) {
       const range = patch.correctedRange;
-      paragraph.append(document.createTextNode(points.slice(end, range.start).join('')));
-      const span = document.createElement('span'); span.className = 'transcript-change'; span.tabIndex = 0; span.textContent = points.slice(range.start, range.end).join('');
-      span.setAttribute('aria-label', span.textContent + '. Original: ' + patch.original);
+      appendText(paragraph, end, range.start);
+      const span = document.createElement('span'); span.className = 'transcript-change'; span.tabIndex = 0; const replacement = points.slice(range.start, range.end).join(''); appendText(span, range.start, range.end);
+      span.setAttribute('aria-label', replacement + '. Original: ' + patch.original);
       span.setAttribute('aria-describedby', 'transcript-tooltip');
       span.addEventListener('pointerenter', () => showTooltip(span, patch.original)); span.addEventListener('focus', () => showTooltip(span, patch.original));
       span.addEventListener('pointerleave', hideTooltip); span.addEventListener('blur', () => { if (activeChange === span) clearTooltip(); });
       span.addEventListener('click', () => showTooltip(span, patch.original));
       paragraph.append(span); end = range.end;
     }
-    paragraph.append(document.createTextNode(points.slice(end).join('')));
+    appendText(paragraph, end, points.length);
     previousSpeaker = segment.speaker; previousText = segment.text || previousText;
   }
   if (ready && !view.segments.length) { const empty = document.createElement('p'); empty.textContent = 'No speech detected.'; fragment.append(empty); }

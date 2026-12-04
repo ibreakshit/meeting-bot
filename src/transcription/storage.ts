@@ -89,11 +89,11 @@ export class TranscriptStorage {
     } finally { signal?.removeEventListener('abort', abort); }
     return Buffer.concat(chunks);
   }
-  async restoreArtifacts(manifest: ArtifactManifest, directory: string, signal?: AbortSignal): Promise<RawTranscriptArtifacts> {
+  async restoreArtifacts(manifest: ArtifactManifest, directory: string, signal?: AbortSignal): Promise<RawTranscriptArtifacts & { audit?: string }> {
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const paths: Record<string, string> = {};
     const names: Array<keyof ArtifactManifest['keys']> = ['json', 'display', 'txt', 'srt', 'vtt', 'diarization'];
-    if (manifest.keys.meetingContext) names.push('meetingContext');
+    for (const name of ['meetingContext', 'runtime', 'audit'] as const) if (manifest.keys[name]) names.push(name);
     for (const name of names) {
       paths[name] = join(directory, `${name}.${['txt', 'srt', 'vtt'].includes(name) ? name : 'json'}`);
       await writeFile(paths[name], await this.readArtifact(manifest, name, 16 * 1024 * 1024, signal), { mode: 0o600 });
