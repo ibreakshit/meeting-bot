@@ -78,7 +78,7 @@ Keep this tailnet-only; do not enable Funnel or publish S3, worker HTTP or CDP p
 
 ## Routine operation and recovery
 
-`docker compose -f docker-compose.yml logs calendar-scheduler` shows startup and dispatch diagnostics. Schedule shows source freshness, worker observations, queue delays and changes after pickup. History distinguishes uploaded recordings, permanent failure and unresolved execution; an HTTP `finished` callback alone is not an upload outcome. `/health` returns ready only after reconciliation. Keep all processing-list registrations until their outstanding jobs are resolved, even if a worker has been taken out of service.
+`docker compose -f docker-compose.yml logs calendar-scheduler` shows startup and dispatch diagnostics. Schedule shows source freshness, worker observations, queue delays and changes after pickup. History pages through all retained history entries, newest dispatch first. It distinguishes uploaded recordings, permanent failure and unresolved execution; an HTTP `finished` callback alone is not an upload outcome. `/health` returns ready only after reconciliation. Keep all processing-list registrations until their outstanding jobs are resolved, even if a worker has been taken out of service.
 
 A temporary calendar polling failure can use a verified snapshot only before its age reaches the configured cutoff. At the cutoff, pending jobs without another eligible source are withdrawn when exact removal wins. Access loss, unwatch and disconnect disable a source immediately. Successful refresh can restore a removed, unclaimed meeting if it is still due. Overrides cannot bypass freshness or other hard eligibility checks.
 

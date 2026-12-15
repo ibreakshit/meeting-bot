@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { groupDispatches, meetingTitle, pendingDispatch, scheduleGroup, visibleHistory } from './meetingRead';
+import { groupDispatches, meetingTitle, pendingDispatch, scheduleGroup } from './meetingRead';
 import type { recordingProgress } from './processing';
 import type { DispatchRecord, RuntimeView } from './types';
 import type { TranscriptView } from '../transcription/types';
@@ -79,10 +79,10 @@ export function meetingMcp(read: MeetingReads, prefix: string) {
       const meetings = all.slice(offset, offset + limit);
       return { body: { meetings, nextOffset: nextOffset(offset, meetings.length, all.length) }, count: meetings.length };
     }));
-  server.registerTool<never, typeof historyInput>('list_meeting_history', { description: 'List completed and failed executions from your seven-day meeting history, newest meeting first. Use the returned IDs with get_meeting or get_transcript.',
+  server.registerTool<never, typeof historyInput>('list_meeting_history', { description: 'List retained meeting executions, newest meeting first. Use the returned IDs with get_meeting or get_transcript.',
     inputSchema: historyInput, annotations },
   ({ from, to, offset, limit, title }) => safe('list_meeting_history', async () => {
-    const all = visibleHistory(await read.history()).filter(record => !record.deleting && inRange(record.scheduledStart, from, to)
+    const all = (await read.history()).filter(record => !record.deleting && inRange(record.scheduledStart, from, to)
       && (!title || meetingTitle(record).toLowerCase().includes(title.toLowerCase())))
       .sort((a, b) => b.scheduledStart - a.scheduledStart || a.botId.localeCompare(b.botId));
     const meetings = await Promise.all(all.slice(offset, offset + limit).map(async record => ({ ...meetingInfo(record), processing: await read.progress(record) })));

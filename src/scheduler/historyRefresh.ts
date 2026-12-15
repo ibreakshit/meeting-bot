@@ -1,6 +1,7 @@
 export const historyRefreshScript = `
 (() => {
   const list = document.querySelector('.history-list');
+  const pagination = document.querySelector('.history-pagination');
   const readRows = parent => new Map(Array.from(parent.children, row => [row.dataset.historyId, row]));
   const snapshots = new Map();
 
@@ -11,10 +12,15 @@ export const historyRefreshScript = `
       if (!response.ok || response.redirected) return;
       const template = document.createElement('template');
       template.innerHTML = await response.text();
-      localizeTimes(template.content);
+      const nextList = template.content.querySelector('.history-list');
+      const nextPagination = template.content.querySelector('.history-pagination');
+      if (!nextList || !nextPagination) return;
+      if (pagination.innerHTML !== nextPagination.innerHTML) pagination.replaceChildren(...nextPagination.children);
+      list.dataset.refreshUrl = nextList.dataset.refreshUrl;
+      localizeTimes(nextList);
       const current = readRows(list);
       let position = list.firstElementChild;
-      for (const [id, next] of readRows(template.content)) {
+      for (const [id, next] of readRows(nextList)) {
         const row = current.get(id) || next;
         const snapshot = next.innerHTML;
         if (row !== next && snapshots.get(id) !== snapshot) {
