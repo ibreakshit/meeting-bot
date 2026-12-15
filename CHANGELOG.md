@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Calendar and participant hints for Whisper, with Google Meet, Microsoft Teams, and Zoom display names where speaking overlap supports a match.
 
 ### Changed
+- Show all retained meeting executions in paginated History and remove the default date cutoff from MCP history.
 - Number transcript speaker names by matched talk time when several diarized speakers match the same participant.
 - Google Meet admission uses the keyboard for guest prompts, name entry, and joining.
 

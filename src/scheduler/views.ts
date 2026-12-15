@@ -1,5 +1,5 @@
 import { renderMcpKeys } from './mcpKeyView';
-import { groupDispatches, manualTitle, meetingTitle, pendingDispatch, scheduleGroup, visibleHistory } from './meetingRead';
+import { groupDispatches, manualTitle, meetingTitle, pendingDispatch, scheduleGroup } from './meetingRead';
 import { joinNowMember } from './group';
 import { parseJoinLink } from './links';
 import { deleteMeetingUI } from './meetingDeletionView';
@@ -132,6 +132,8 @@ button.primary:hover,.button.primary:hover { background:#244dc7 }
 .empty p { color:var(--muted); max-width:42ch; margin:0 auto 20px }
 .retained-heading { margin:32px 0 18px }
 .history-list { max-width:1024px }
+.history-pagination { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; margin:0 0 20px }
+.history-pagination:empty { display:none }
 .history-entry { padding:24px 0; border-bottom:1px solid var(--line) }
 .history-entry:first-child { padding-top:0 }
 .history-entry h2 { font-size:19px; overflow-wrap:anywhere; margin-bottom:8px }
@@ -707,20 +709,30 @@ function historyEntry(dispatch: DispatchRecord, config?: SchedulerConfig, progre
   </article>`;
 }
 
-export function renderHistoryRows(dispatches: DispatchRecord[], config?: SchedulerConfig, progress?: ReadonlyMap<string, RecordingProgress>): string {
-  const rows = visibleHistory(dispatches).sort((a, b) => b.pushedAt - a.pushedAt)
-    .map(dispatch => historyEntry(dispatch, config, progress?.get(dispatch.botId))).join('');
-  return rows || `<section class="empty">${icon('clock')}<h2>No execution history yet</h2><p>Completed meetings appear here as their recordings are processed.</p><a class="button" href="${escape(config?.basePath || '')}/">View schedule</a></section>`;
+interface HistoryPagination { page: number; pages: number }
+
+export function historyPagePath(basePath: string, page: number, fragment = false): string {
+  if (page === 1) return `${basePath}/history${fragment ? '?list=1' : ''}`;
+  return `${basePath}/history?page=${page}${fragment ? '&list=1' : ''}`;
 }
 
-export function renderHistory(dispatches: DispatchRecord[], config?: SchedulerConfig, archives: Array<{ kind: string }> = [], progress?: ReadonlyMap<string, RecordingProgress>): string {
+export function renderHistoryPage(dispatches: DispatchRecord[], config?: SchedulerConfig, progress?: ReadonlyMap<string, RecordingProgress>, { page, pages }: HistoryPagination = { page: 1, pages: 1 }): string {
+  const basePath = config?.basePath || '';
+  const link = (target: number, label: string) => `<a class="button" href="${escape(historyPagePath(basePath, target))}">${label}</a>`;
+  const controls = pages > 1 ? `${page > 1 ? link(page - 1, 'Newer') : ''}<span class="muted">Page ${page} of ${pages}</span>${page < pages ? link(page + 1, 'Older') : ''}` : '';
+  const rows = dispatches.map(dispatch => historyEntry(dispatch, config, progress?.get(dispatch.botId))).join('');
+  const empty = `<section class="empty">${icon('clock')}<h2>No execution history yet</h2><p>Completed meetings appear here as their recordings are processed.</p><a class="button" href="${escape(basePath)}/">View schedule</a></section>`;
+  return `<nav class="history-pagination" aria-label="History pages">${controls}</nav><div class="history-list" data-refresh-url="${escape(historyPagePath(basePath, page, true))}">${rows || empty}</div>`;
+}
+
+export function renderHistory(dispatches: DispatchRecord[], config?: SchedulerConfig, archives: Array<{ kind: string }> = [], progress?: ReadonlyMap<string, RecordingProgress>, pagination?: HistoryPagination): string {
   // Render only known diagnostic labels and counts; archive payloads stay server-side.
   const labels: Record<string, string> = { 'malformed result': 'Malformed results', 'unscheduled result': 'Unscheduled results', attempts: 'Unscheduled attempt reports', logs: 'Unscheduled logs', recording: 'Unscheduled recordings' };
   const counts = new Map<string, number>();
   for (const archive of archives) { const label = labels[archive.kind] || 'Other diagnostics'; counts.set(label, (counts.get(label) || 0) + 1); }
   const diagnostics = [...counts].map(([label, count]) => `<p>${label}: ${count} retained entries</p>`).join('');
   const transcriptUi = `<style>${transcriptDrawerStyles}</style>${renderTranscriptDrawer()}<script>${transcriptDrawerScript(config?.basePath || '')}</script>`;
-  return layout('History', 'Execution evidence and recordings from the past 7 days.', `${diagnostics ? `<section class="banner"><h2>Result diagnostics</h2>${diagnostics}</section>` : ''}<div class="history-list" data-refresh-url="${escape(config?.basePath || '')}/history?list=1">${renderHistoryRows(dispatches, config, progress)}</div><script>${historyRefreshScript}</script>${transcriptUi}${deleteMeetingUI(config?.basePath || '')}`, false, config?.basePath);
+  return layout('History', 'Execution evidence and recordings for retained meetings.', `${diagnostics ? `<section class="banner"><h2>Result diagnostics</h2>${diagnostics}</section>` : ''}${renderHistoryPage(dispatches, config, progress, pagination)}<script>${historyRefreshScript}</script>${transcriptUi}${deleteMeetingUI(config?.basePath || '')}`, false, config?.basePath);
 }
 export function renderAccounts(state: SchedulerState, basePath = ''): string {
   // Older saved calendars lack Google's primary flag; their primary calendar ID is the account email.

@@ -23,8 +23,3 @@ export function groupDispatches(group: MeetingGroup, records: DispatchRecord[]) 
 export function pendingDispatch(record: DispatchRecord) {
   return ['queued', 'picked_up', 'unknown'].includes(record.state);
 }
-
-export function visibleHistory(records: DispatchRecord[], now = Date.now()) {
-  const cutoff = now - 7 * 86400000;
-  return records.filter(record => record.deleting || record.pushedAt >= cutoff);
-}

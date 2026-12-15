@@ -44,6 +44,6 @@ Keep the local configuration private. [Claude Desktop local configuration](https
 ## Available tools
 
 - `list_upcoming_meetings` returns upcoming schedule entries and pending bot executions, with the join decision, link, and bot state.
-- `list_meeting_history` returns recent executions, newest first, with title and date filters and processing status.
+- `list_meeting_history` pages through retained executions, newest meeting first, with processing status. Supply optional title and date filters to narrow the results.
 - `get_meeting` returns one execution using the ID from history.
 - `get_transcript` reads the published transcript with speaker names and timestamps. Use `format: "text"` for plain text with published paragraph breaks. Structured lines include Unicode code-point break offsets when available. When paging, pass back `nextOffset` as `offset` and preserve the returned `revision` to keep pages consistent.

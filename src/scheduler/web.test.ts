@@ -519,6 +519,46 @@ test('history diagnostics redact storage URLs and configured credentials', async
   });
 });
 
+test('History pages all retained executions newest first, including meetings older than seven days', async () => {
+  const f = fixture();
+  f.deps.config.basePath = '/meeting-bot';
+  const now = Date.now();
+  const records = Array.from({ length: 21 }, (_, index) => dispatchRecord({
+    botId: `meeting-${index}`, pushedAt: now - index * 86400000,
+    recording: { botId: `meeting-${index}`, recordingId: 'r', timestamp: new Date(now).toISOString(),
+      storage: { provider: 's3', bucket: f.deps.config.s3.bucket, key: 'fixture.mp4' } },
+  }));
+  const foreign = dispatchRecord({ botId: 'foreign', payload: { ...records[0].payload, userId: 'other-user' } });
+  f.deps.ledger.history = async () => [foreign, ...records.slice().reverse()];
+  let progressReads = 0;
+  f.deps.transcriptQueue = { get: async () => { progressReads++; return null; } };
+  const ids = (html: string) => [...html.matchAll(/data-history-id="([^"]+)"/g)].map(match => match[1]);
+  await server(f, async url => {
+    const headers = { ...host, Cookie: cookie(f) };
+    const path = url + '/meeting-bot/history';
+    const first = await (await fetch(path, { headers })).text();
+    assert.ok(ids(first).includes('meeting-8'), 'an eight-day-old meeting should appear');
+    assert.deepEqual(ids(first), records.slice(0, 20).map(record => record.botId));
+    assert.equal(progressReads, 20);
+    assert.match(first, /href="\/meeting-bot\/history\?page=2"/);
+    assert.match(first, /Page 1 of 2/);
+
+    const last = await (await fetch(path + '?page=2', { headers })).text();
+    assert.deepEqual(ids(last), ['meeting-20']);
+    assert.equal(progressReads, 21);
+    assert.match(last, /Page 2 of 2/);
+    assert.match(last, /href="\/meeting-bot\/history"[^>]*>Newer/);
+    const refresh = await (await fetch(path + '?page=2&list=1', { headers })).text();
+    assert.deepEqual(ids(refresh), ['meeting-20']);
+    assert.match(refresh, /Page 2 of 2/);
+
+    records.pop();
+    const stale = await fetch(path + '?page=2', { headers });
+    assert.equal(stale.status, 302);
+    assert.equal(stale.headers.get('location'), '/meeting-bot/history');
+  });
+});
+
 test('late first pickup observation warns without claiming an exact pickup time', async () => {
   const f = fixture();
   f.deps.ledger.history = async () => [dispatchRecord({ state: 'picked_up', scheduledEnd: Date.now() - 1000, firstObservedAt: Date.now() })];
@@ -1088,7 +1128,9 @@ test('MCP tools reuse the scheduler data, paginate, and refuse foreign meeting I
   const owned = dispatchRecord({ state: 'completed', meetingTitle: 'Review', recording: {
     botId: 'b', recordingId: 'r', timestamp: new Date().toISOString(), storage: { provider: 's3', bucket: 'private', key: 'fixture' },
   } });
-  const old = dispatchRecord({ botId: 'old', state: 'failed', meetingTitle: 'Earlier', scheduledStart: owned.scheduledStart - 1000, memberInstanceKeys: [] });
+  const beforeWindow = 8 * 86400000;
+  const old = dispatchRecord({ botId: 'old', state: 'failed', meetingTitle: 'Earlier', memberInstanceKeys: [],
+    pushedAt: owned.pushedAt - beforeWindow, scheduledStart: owned.scheduledStart - beforeWindow, scheduledEnd: owned.scheduledEnd - beforeWindow });
   const foreign = dispatchRecord({ ...owned, botId: 'foreign', payload: { ...owned.payload, botId: 'foreign', userId: 'other-user' } });
   const pending = dispatchRecord({ botId: 'manual', state: 'queued', source: 'manual', memberInstanceKeys: [] });
   f.deps.ledger.history = async () => [old, foreign, owned];
@@ -1127,6 +1169,7 @@ test('MCP tools reuse the scheduler data, paginate, and refuse foreign meeting I
     assert.equal(first.meetings[0].id, 'b');
     assert.equal(first.nextOffset, 1);
     assert.equal((await call('list_meeting_history', { offset: 1 })).meetings[0].id, 'old');
+    assert.deepEqual((await call('list_meeting_history', { from: new Date(owned.scheduledStart).toISOString() })).meetings.map((item: { id: string }) => item.id), ['b']);
     assert.equal((await call('list_meeting_history', { title: 'review' })).meetings.length, 1);
     const details = await call('get_meeting', { id: 'b' });
     assert.equal(details.meeting.title, 'Review');

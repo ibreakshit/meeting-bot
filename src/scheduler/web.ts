@@ -10,7 +10,7 @@ import express, { ErrorRequestHandler, Request, RequestHandler, Response } from 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { createRecordingDownloadHandler, RecordingStorageClient } from './download';
-import { renderAccounts, renderBotSettings, renderHistory, renderHistoryRows, renderSchedule, renderScheduleRow, joinNowStatus } from './views';
+import { historyPagePath, renderAccounts, renderBotSettings, renderHistory, renderHistoryPage, renderSchedule, renderScheduleRow, joinNowStatus } from './views';
 import { getBotSettings, isValidBotName } from './settings';
 import { BotThumbnailStore, InvalidBotThumbnailError, validThumbnailId } from './thumbnails';
 import { InvalidManualInviteError, ManualInvitation } from './runtime';
@@ -38,6 +38,7 @@ export interface SchedulerWebDependencies {
 interface Session { email: string }
 interface OAuthState { nonce: string; flow: 'login' | 'connect'; origin: string; owner?: string }
 const calendarScopes = ['https://www.googleapis.com/auth/calendar.events.readonly', 'https://www.googleapis.com/auth/calendar.calendarlist.readonly'];
+const historyPageSize = 20;
 const normalizeEmail = (value: string) => value.trim().toLowerCase();
 function constantEqual(actual: string | undefined, expected: string): boolean {
   if (!actual) return false;
@@ -177,12 +178,21 @@ export function createSchedulerApp(deps: SchedulerWebDependencies) {
   }));
   dashboard.get('/', guard, asyncRoute(async (_req, res) => res.type('html').send(renderSchedule(store.read(), runtime.view(), await dispatches(), config))));
   dashboard.get('/history', guard, asyncRoute(async (req, res) => {
-    const records = await history();
+    const requestedPage = typeof req.query.page === 'string' && /^[1-9]\d*$/.test(req.query.page) ? Number(req.query.page) : 1;
+    const fragment = req.query.list === '1';
+    // Redis bounds the retained index. Slice it before fetching transcript progress and rendering rows.
+    const retained = (await history()).sort((a, b) => b.pushedAt - a.pushedAt || a.botId.localeCompare(b.botId));
+    const pages = Math.max(1, Math.ceil(retained.length / historyPageSize));
+    const page = Math.min(requestedPage, pages);
+    if (!fragment && requestedPage > pages) return res.redirect(historyPagePath(basePath, page));
+
+    const start = (page - 1) * historyPageSize;
+    const records = retained.slice(start, start + historyPageSize);
     const processing = new Map(await Promise.all(records.map(async record =>
       [record.botId, await progress(record)] as const)));
     res.set('Cache-Control', 'private, no-store').type('html');
-    if (req.query.list === '1') return res.send(renderHistoryRows(records, config, processing));
-    res.send(renderHistory(records, config, await ledger.diagnostics?.() || [], processing));
+    if (fragment) return res.send(renderHistoryPage(records, config, processing, { page, pages }));
+    res.send(renderHistory(records, config, await ledger.diagnostics?.() || [], processing, { page, pages }));
   }));
   dashboard.post('/history/:botId/delete', guard, postGuard, asyncRoute(async (req, res) => {
     if (!deps.deleteMeeting) return res.status(503).json({ error: 'Meeting deletion is unavailable.' });
