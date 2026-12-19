@@ -1,0 +1,23 @@
+[Unit]
+Description=Meeting Bot transcription worker
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/opt/meeting-bot-transcription/worker
+EnvironmentFile=%h/.config/meeting-bot-transcription/worker.env
+Environment=TRANSCRIPTION_CORRECTION_ENABLED=false
+Environment=TRANSCRIPTION_WHISPER_URL=http://127.0.0.1:8090
+Environment=TRANSCRIPTION_GEMMA_URL=http://127.0.0.1:8091/v1
+Environment=TRANSCRIPTION_WHISPERX_ROOT=%h/.local/opt/meeting-bot-transcription/whisperx
+Environment=NEMO_SPEECH_BIN_DIR=%h/.local/opt/meeting-bot-transcription/nemo-speech-0.3.0-vulkan/bin
+Environment=NEMO_SPEECH_MODEL_DIR=%h/.local/opt/meeting-bot-transcription/models/nemotron-diarization
+Environment=CRISPASR_CACHE_DIR=%h/.local/opt/meeting-bot-transcription/models/forced-alignment
+ExecStart=%h/.local/bin/node dist/transcription/index.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

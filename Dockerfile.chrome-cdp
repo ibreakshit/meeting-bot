@@ -1,53 +1,82 @@
-FROM debian:bookworm-slim
+# The sidecar is stock Google Chrome on the same Ubuntu desktop stack as m5, the Linux
+# machine whose Chrome Meet admitted: Ubuntu 26.04, a GNOME (mutter) Wayland session
+# with its desktop portal, PulseAudio, Ubuntu's font packages and fontconfig rules, and
+# m5's Chrome build. See docs/troubleshooting/2026-12-02-m5-linux-chrome-match.md.
+FROM debian:bookworm-slim AS sysinfo-shim
+RUN apt-get update && \
+  apt-get install -y --no-install-recommends gcc libc6-dev && \
+  rm -rf /var/lib/apt/lists/*
+COPY docker/chrome-cdp/sysinfo-shim.c /tmp/sysinfo-shim.c
+RUN gcc -shared -fPIC -O2 -Wall -Werror -o /tmp/libsysinfo-shim.so /tmp/sysinfo-shim.c -ldl
+
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
+# m5's Chrome build. Google's repository serves only the current stable release, so a
+# build fails once it moves on; pass a newer CHROME_VERSION after re-measuring m5.
+ARG CHROME_VERSION=158.0.8127.107-1
 
+# The font packages and fontconfig rules (language-selector-common) installed on m5.
 RUN apt-get update && \
   apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
+    dbus-daemon \
     dumb-init \
-    ffmpeg \
+    fontconfig \
+    fonts-dejavu-core \
+    fonts-dejavu-mono \
+    fonts-droid-fallback \
     fonts-liberation \
+    fonts-liberation-sans-narrow \
+    fonts-noto-cjk \
+    fonts-noto-color-emoji \
+    fonts-noto-core \
+    fonts-noto-mono \
+    fonts-ubuntu \
+    fonts-urw-base35 \
     gnupg \
-    libasound2 \
-    libatk-bridge2.0-0 \
-    libatk1.0-0 \
-    libcups2 \
-    libdbus-1-3 \
-    libdrm2 \
-    libgbm1 \
-    libgtk-3-0 \
-    libnss3 \
-    libu2f-udev \
-    libvulkan1 \
-    libx11-xcb1 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxext6 \
-    libxfixes3 \
-    libxkbcommon0 \
-    libxrandr2 \
-    libxshmfence1 \
-    libxss1 \
-    libxtst6 \
+    language-selector-common \
+    libglib2.0-bin \
+    locales \
+    mutter \
     nginx \
     pulseaudio \
+    python3-gi \
+    tzdata \
     wget \
-    xdg-utils \
-    xvfb && \
+    xdg-desktop-portal \
+    xdg-desktop-portal-gtk && \
   wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-linux-signing-key.gpg && \
   echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-linux-signing-key.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list && \
   apt-get update && \
-  apt-get install -y --no-install-recommends google-chrome-stable && \
+  apt-get install -y --no-install-recommends "google-chrome-stable=${CHROME_VERSION}" && \
+  sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen && \
+  locale-gen && \
   rm -rf /var/lib/apt/lists/*
+
+# m5's desktop: US English, Seoul time, dark GNOME appearance, 48 kHz audio output and
+# no microphone or camera.
+ENV LANG=en_US.UTF-8 \
+  TZ=Asia/Seoul
+COPY docker/chrome-cdp/gsettings.override /usr/share/glib-2.0/schemas/90_chrome-cdp.gschema.override
+RUN glib-compile-schemas /usr/share/glib-2.0/schemas && \
+  sed -i 's/^; *default-sample-rate = .*/default-sample-rate = 48000/' /etc/pulse/daemon.conf && \
+  grep -q '^default-sample-rate = 48000' /etc/pulse/daemon.conf
+
+COPY --from=sysinfo-shim /tmp/libsysinfo-shim.so /usr/local/lib/libsysinfo-shim.so
+COPY --chmod=755 docker/chrome-cdp/virtual-pointer.py /usr/local/bin/virtual-pointer
 
 RUN groupadd -g 1001 chrome && \
   useradd -m -d /home/chrome -u 1001 -g chrome chrome && \
-  mkdir -p /tmp/.X11-unix /tmp/chrome-profile /run/user/1001 && \
+  mkdir -p /tmp/chrome-profile /run/user/1001 && \
   chown -R chrome:chrome /tmp/chrome-profile /run/user/1001 && \
-  chmod 1777 /tmp/.X11-unix && \
   chmod 700 /run/user/1001
+
+# Meeting pages launch desktop apps (zoommtg://, msteams://) on load. Without this policy
+# Chrome shows a tab-modal "Open xdg-open?" prompt that silently drops all page input.
+RUN mkdir -p /etc/opt/chrome/policies/managed
+COPY auto_launch_protocols.json /etc/opt/chrome/policies/managed/auto_launch_protocols.json
 
 COPY --chown=chrome:chrome scripts/start-chrome-cdp.sh /usr/local/bin/start-chrome-cdp
 RUN chmod +x /usr/local/bin/start-chrome-cdp

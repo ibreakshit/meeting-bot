@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Reduced from the captured Teams personal prejoin page and its observed Tab order. -->
+<body>
+  <div id="prejoin">
+    <label>Type your name <input id="name" data-tid="prejoin-display-name-input"></label>
+    <div role="toolbar" aria-label="Video controls"
+      data-tabster='{"mover":{"cyclic":true,"direction":0,"memorizeCurrent":true}}'>
+      <button type="button" aria-label="Open video options" data-tid="video-flyout-open-button" tabindex="0">Video</button>
+      <input id="camera" type="checkbox" role="switch" data-tid="toggle-video" title="Turn camera off (Ctrl+Shift+O)" tabindex="-1" checked>
+      <button type="button" tabindex="-1">Background filters</button>
+    </div>
+    <label>Computer audio <input type="radio" checked></label>
+    <button type="button" aria-label="Selected microphone, open microphone options">Microphone</button>
+    <input id="mic" type="checkbox" role="switch" data-tid="toggle-mute" title="Mute mic (Ctrl+Shift+M)" checked>
+    <button type="button" aria-label="Selected speaker, open speaker options">Speaker</button>
+    <button id="prejoin-join-button" type="button" aria-label="Join now" disabled>Join now</button>
+  </div>
+  <script>
+    const toolbar = document.querySelector('[role=toolbar]');
+    const toolbarControls = [...toolbar.querySelectorAll('button, input')];
+    toolbar.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      document.body.dataset.arrowFrom = document.activeElement.getAttribute('aria-label') ?? '';
+      const focused = toolbarControls.indexOf(document.activeElement);
+      const next = toolbarControls[(focused + 1) % toolbarControls.length];
+      toolbarControls[focused].tabIndex = -1;
+      next.tabIndex = 0;
+      next.focus();
+    });
+    const name = document.querySelector('#name');
+    const join = document.querySelector('#prejoin-join-button');
+    name.addEventListener('input', () => { join.disabled = !name.value.trim(); });
+    join.addEventListener('click', () => {
+      document.body.dataset.guestName = name.value;
+      document.body.dataset.camera = document.querySelector('#camera').checked;
+      document.body.dataset.mic = document.querySelector('#mic').checked;
+      document.querySelector('#prejoin').remove();
+      document.body.insertAdjacentHTML('beforeend', '<button id="leave">Leave</button>');
+    });
+    window.clicks = [];
+    let moves = 0;
+    for (const type of ['pointermove', 'pointerdown', 'pointerup', 'wheel']) addEventListener(type, () => moves++, true);
+    addEventListener('click', e => { clicks.push({ id: e.target.id, trusted: e.isTrusted, detail: e.detail, moves }); }, true);
+  </script>
+</body>

@@ -106,6 +106,19 @@ export class RedisMessageBroker extends EventEmitter {
       : null;
   }
 
+  async getGoogleMeetSchedule(botId: string, message: string): Promise<{ scheduledStart: number; scheduledEnd: number } | undefined> {
+    // The scheduler atomically writes this ledger entry with the original queued payload.
+    const raw = await this.meetbot?.withAbortSignal(AbortSignal.timeout(2000))
+      .hGet(`${config.redisQueueName}:scheduler:dispatches`, botId);
+    if (!raw) return;
+    const record = JSON.parse(raw);
+    const { serializedPayload, scheduledStart, scheduledEnd } = record ?? {};
+    if (serializedPayload === message && Number.isSafeInteger(scheduledStart) &&
+        Number.isSafeInteger(scheduledEnd) && scheduledEnd > scheduledStart) {
+      return { scheduledStart, scheduledEnd };
+    }
+  }
+
   /**
    * Check if the Redis client is connected and ready
    * @return boolean indicating connection status

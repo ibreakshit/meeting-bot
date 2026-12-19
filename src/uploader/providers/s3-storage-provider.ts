@@ -1,8 +1,10 @@
 import { StorageProvider, UploadOptions } from './storage-provider';
 import config from '../../config';
-import { S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
+import { PutObjectCommand, S3Client, S3ClientConfig } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { createReadStream } from 'fs';
+import { participantTimelineKey } from '../../lib/meetingContext';
+import type { ParticipantTimeline } from '../../lib/meetingContext';
 
 export class S3StorageProvider implements StorageProvider {
   readonly name = 's3' as const;
@@ -19,7 +21,7 @@ export class S3StorageProvider implements StorageProvider {
     }
   }
 
-  async uploadFile(options: UploadOptions): Promise<boolean> {
+  private client(): S3Client {
     const s3Config = config.s3CompatibleStorage;
 
     // TypeScript knows these are defined because validateConfig() was called first
@@ -40,14 +42,28 @@ export class S3StorageProvider implements StorageProvider {
       clientConfig.endpoint = s3Config.endpoint;
     }
 
-    const s3Client = new S3Client(clientConfig);
+    return new S3Client(clientConfig);
+  }
 
+  async uploadParticipantTimeline(recordingKey: string, botId: string, timeline: ParticipantTimeline): Promise<void> {
+    const key = participantTimelineKey(recordingKey, botId);
+    const s3Client = this.client();
+    try {
+      await s3Client.send(new PutObjectCommand({ Bucket: config.s3CompatibleStorage.bucket, Key: key,
+        Body: JSON.stringify(timeline), ContentType: 'application/json' }), { abortSignal: AbortSignal.timeout(5000) });
+    } finally {
+      s3Client.destroy();
+    }
+  }
+
+  async uploadFile(options: UploadOptions): Promise<boolean> {
+    const s3Client = this.client();
     try {
       options.logger.info(`Starting upload of ${options.key}`);
       const upload = new Upload({
         client: s3Client,
         params: {
-          Bucket: s3Config.bucket,
+          Bucket: config.s3CompatibleStorage.bucket,
           Key: options.key,
           Body: createReadStream(options.filePath),
           ContentType: options.contentType,
@@ -67,6 +83,8 @@ export class S3StorageProvider implements StorageProvider {
     } catch (err) {
       options.logger.error(`Upload for ${options.key} failed.`, err);
       return false;
+    } finally {
+      s3Client.destroy();
     }
   }
 }

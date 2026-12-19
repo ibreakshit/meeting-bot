@@ -1,5 +1,6 @@
 import { Logger } from 'winston';
 import { ContentType } from '../../types';
+import type { ParticipantTimeline } from '../../lib/meetingContext';
 
 export interface UploadOptions {
   filePath: string;
@@ -15,6 +16,7 @@ export interface StorageProvider {
   readonly name: 's3' | 'azure';
   validateConfig(): void;
   uploadFile(options: UploadOptions): Promise<boolean>;
+  uploadParticipantTimeline?(recordingKey: string, botId: string, timeline: ParticipantTimeline): Promise<void>;
   getSignedUrl?(key: string, options?: { expiresInSeconds?: number; contentType?: string }): Promise<string>;
   exists?(key: string): Promise<boolean>;
   delete?(key: string): Promise<void>;

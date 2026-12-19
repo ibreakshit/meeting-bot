@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Reduced fixture from live tile and People DOM, with replacement names and IDs. -->
+<style>
+  @keyframes microphone-bar { from { opacity: .25; } to { opacity: 1; } }
+  .active div { animation: microphone-bar 400ms infinite alternate; }
+</style>
+<div data-participant-id="a" data-tile-media-id="a">
+  <span data-unique-tt-id="t1"><span data-tooltip-id="n1"><span>Recorder</span></span><div role="tooltip" aria-hidden="true" id="n1">Recorder</div></span>
+</div>
+<div data-participant-id="b" data-tile-media-id="b">
+  <span data-unique-tt-id="t2"><span data-tooltip-id="n2"><span>Alex Kim</span></span><div role="tooltip" aria-hidden="true" id="n2">Alex Kim</div></span>
+</div>
+<div data-participant-id="s" data-tile-media-id="s">
+  <button aria-label="Pin Alex Kim's presentation to your main screen"></button>
+  <span data-unique-tt-id="t3"><div role="tooltip" aria-hidden="true">Alex Kim</div></span>
+</div>
+<span role="region" aria-label="In call">
+  <div role="list" aria-label="Participants">
+    <div role="listitem" data-participant-id="a" aria-label="Recorder"></div>
+    <div role="listitem" data-participant-id="b" aria-label="Alex Kim">
+      <button aria-label="You can't remotely mute Alex Kim's microphone"><div><div></div><div></div><div></div></div></button>
+    </div>
+    <div role="listitem" data-participant-id="c" aria-label="Robin Park">
+      <button aria-label="You can't remotely mute Robin Park's microphone"><div class="active"><div></div><div></div><div></div></div></button>
+    </div>
+    <div role="listitem" data-participant-id="d" aria-label="Dial-in"></div>
+    <div role="listitem" data-participant-id="s" aria-label="Alex Kim"><button aria-label="You can't remotely mute Alex Kim's presentation"></button></div>
+  </div>
+</span>
+<div role="list" aria-label="Also invited"><div role="listitem" data-participant-id="e" aria-label="guest@example.test"></div></div>

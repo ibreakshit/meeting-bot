@@ -160,6 +160,8 @@ export class RedisConsumerService {
         const joinParams: JoinParams = {
           url: meetingParams.url,
           name: meetingParams.name,
+          thumbnailId: meetingParams.thumbnailId,
+          passcode: typeof meetingParams.passcode === 'string' ? meetingParams.passcode : undefined,
           bearerToken: meetingParams.bearerToken,
           teamId: meetingParams.teamId,
           timezone: meetingParams.timezone,
@@ -172,7 +174,12 @@ export class RedisConsumerService {
         switch (meetingParams.provider) {
           case 'google':
             const googleBot = new GoogleMeetBot(logger, correlationId);
-            await googleBot.join(joinParams);
+            const schedule = typeof meetingParams.botId === 'string'
+              ? await messageBroker.getGoogleMeetSchedule(meetingParams.botId, message).catch(() => {
+                logger.warn('Could not read the Google Meet schedule from the dispatch ledger');
+                return undefined;
+              }) : undefined;
+            await googleBot.join({ ...joinParams, ...schedule });
             logger.info('Google Meet recording job completed successfully (join, record, upload).', meetingParams.userId, meetingParams.teamId);
             break;
           case 'microsoft':

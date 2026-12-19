@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add paragraph breaks to long transcript turns in the dashboard and downloads, with an idle-queue command to reformat published revisions.
+- Read upcoming meetings, history, details, and transcripts over MCP using revocable API keys created in Accounts.
+- Join scheduled meetings immediately from the dashboard, with live queue and activity status.
+- Re-label a stored Google Meet transcript through an operator command, with revision rollback.
+- Delete meetings, recordings, and transcripts from History, with confirmation and retry support.
 - Initial project setup
 - Multi-platform meeting bot support (Google Meet, Microsoft Teams, Zoom)
 - RESTful API endpoints for meeting management
@@ -17,9 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stealth mode browser automation
 - Single job execution system
 - Recording functionality with duration limits
+- Calendar and participant hints for Whisper, with Google Meet, Microsoft Teams, and Zoom display names where speaking overlap supports a match.
 
 ### Changed
-- N/A
+- Show all retained meeting executions in paginated History and remove the default date cutoff from MCP history.
+- Number transcript speaker names by matched talk time when several diarized speakers match the same participant.
+- Google Meet admission uses the keyboard for guest prompts, name entry, and joining.
 
 ### Deprecated
 - N/A
@@ -28,7 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - N/A
 
 ### Fixed
-- N/A
+- Allow a quarter second on either side of Google Meet's talking indicator to recover speaker names on short turns.
+- Route the production WhisperX stages to the m5 GPU host from uvm.
+- Record the Google Meet stage while the People panel remains open for participant detection.
 
 ### Security
 - N/A

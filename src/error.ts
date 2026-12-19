@@ -27,6 +27,13 @@ export class WaitingAtLobbyRetryError extends KnownError {
   }
 }
 
+export class GoogleMeetJoinBlockedError extends KnownError {
+  constructor(stage: 'pre-join' | 'lobby') {
+    super(`Google Meet blocked the join during ${stage}: You can't join this video call`, true, 3);
+    this.name = 'GoogleMeetJoinBlockedError';
+  }
+}
+
 export class MeetingTimeoutError extends Error {
   constructor(message: string) {
     super(message);

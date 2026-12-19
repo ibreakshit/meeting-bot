@@ -1,3 +1,4 @@
+import { createApiV2 } from '../util/auth';
 import { Logger } from 'winston';
 import {
   createPartUploadUrl,
@@ -17,6 +18,8 @@ import { getStorageProvider } from '../uploader/providers/factory';
 import { getTimeString } from '../lib/datetime';
 import { notifyRecordingCompleted, RecordingCompletedPayload } from '../services/notificationService';
 import { writeWebmDurationMetadata } from '../lib/webmDuration';
+import { compressRecording } from '../lib/compressRecording';
+import type { ParticipantTimeline } from '../lib/meetingContext';
 
 console.log(' ----- PWD OR CWD ----- ', process.cwd());
 
@@ -50,6 +53,7 @@ export interface IUploader {
   uploadRecordingToRemoteStorage(options?: { forceUpload?: boolean }): Promise<boolean>;
   saveDataToTempFile(data: Buffer): Promise<boolean>;
   setRecordingDuration(durationSeconds: number): void;
+  setParticipantTimeline?(timeline: ParticipantTimeline): void;
 }
 
 // Save to disk and upload in one session
@@ -81,7 +85,9 @@ class DiskUploader implements IUploader {
   private lastRecordingId?: string;
   private lastStorageDetails?: Record<string, any>;
   private recordingDuration?: number;
+  private participantTimeline?: ParticipantTimeline;
   private firstChunkReceivedAt?: number;
+  private compressedFilePath?: string;
 
   private queue: Buffer[];
   private writing: boolean;
@@ -352,7 +358,7 @@ class DiskUploader implements IUploader {
   }
 
   private async processRecordingUpload() {
-    const filePath = DiskUploader.getFilePath(this._userId, this._tempFileId, this.fileExtension);
+    const filePath = this.getUploadFilePath();
     const chunkSize = this.UPLOAD_CHUNK_SIZE;
 
     await this.connect();
@@ -434,14 +440,19 @@ class DiskUploader implements IUploader {
   }
 
   private async deleteTempFileAsync(): Promise<void> {
-    try {
-      const filePath = DiskUploader.getFilePath(this._userId, this._tempFileId, this.fileExtension);
-      const absPath = path.resolve(filePath);
-      await fs.promises.unlink(absPath);
-      this._logger.info(`Temp File deleted from disk: ${absPath}`, this._userId);
-    } catch (error) {
-      this._logger.warn('Could not clean up temp file:', this._userId, error);
+    const originalPath = DiskUploader.getFilePath(this._userId, this._tempFileId, this.fileExtension);
+    for (const filePath of [originalPath, ...(this.compressedFilePath ? [this.compressedFilePath] : [])]) {
+      try {
+        await fs.promises.unlink(filePath);
+        this._logger.info(`Temp File deleted from disk: ${path.resolve(filePath)}`, this._userId);
+      } catch (error) {
+        this._logger.warn('Could not clean up temp file:', this._userId, error);
+      }
     }
+  }
+
+  private getUploadFilePath(): string {
+    return this.compressedFilePath || DiskUploader.getFilePath(this._userId, this._tempFileId, this.fileExtension);
   }
 
   private async tempFileExists(): Promise<boolean> {
@@ -500,6 +511,7 @@ class DiskUploader implements IUploader {
       await execFileAsync('ffmpeg', [
         '-y',
         '-i', filePath,
+        '-fps_mode', 'vfr',
         '-c:v', 'libx264',
         '-preset', 'veryfast',
         '-pix_fmt', 'yuv420p',
@@ -519,7 +531,11 @@ class DiskUploader implements IUploader {
   }
 
   private async ensureWebmDurationMetadata(filePath: string): Promise<void> {
-    if (this.fileExtension !== '.webm') return;
+    // Chrome can fall back to streaming WebM even when MP4 was requested.
+    // Supply duration before compression, based on the container rather than its suffix.
+    if (this.fileExtension !== '.webm') {
+      if (this.fileExtension !== '.mp4' || await this.isMp4File(filePath)) return;
+    }
 
     if (!this.recordingDuration) {
       this._logger.warn('Skipping WebM duration metadata patch because recording duration is unknown.', { filePath });
@@ -560,6 +576,16 @@ class DiskUploader implements IUploader {
     }
   }
 
+  private async reportProcessing(stage: 'encoding' | 'uploading' | 'failed'): Promise<void> {
+    try {
+      // Progress is best effort; an unavailable dashboard must not prevent saving a recording.
+      await createApiV2(this._token, config.serviceKey).patch('/meeting/app/bot/processing',
+        { botId: this._botId, stage }, { baseURL: config.authBaseUrlV2, timeout: 3000 });
+    } catch {
+      this._logger.warn('Unable to report recording processing progress', { botId: this._botId, stage });
+    }
+  }
+
   private async finalizeDiskWriting() {
     try {
       await this.waitForWritingFlag();
@@ -571,7 +597,6 @@ class DiskUploader implements IUploader {
       }
 
       const filePath = DiskUploader.getFilePath(this._userId, this._tempFileId, this.fileExtension);
-      await this.ensureRequestedContainer(filePath);
 
       if (!this.recordingDuration && this.firstChunkReceivedAt) {
         const elapsedSeconds = Math.round((Date.now() - this.firstChunkReceivedAt) / 1000);
@@ -587,7 +612,13 @@ class DiskUploader implements IUploader {
 
       await this.ensureWebmDurationMetadata(filePath);
 
-      const probedDuration = await this.getMediaDuration(filePath);
+      if (!this.compressedFilePath) {
+        this.compressedFilePath = await compressRecording(filePath, this._logger);
+        if (this.compressedFilePath) this.contentType = 'video/mp4';
+        else await this.ensureRequestedContainer(filePath);
+      }
+
+      const probedDuration = await this.getMediaDuration(this.getUploadFilePath());
       if (typeof probedDuration === 'number') {
         this.recordingDuration = probedDuration;
       }
@@ -630,12 +661,12 @@ class DiskUploader implements IUploader {
     const provider = getStorageProvider();
     this._logger.info(`Uploading recording to object storage using provider: ${provider.name}...`);
 
-    const filePath = DiskUploader.getFilePath(this._userId, this._tempFileId, this.fileExtension);
+    const filePath = this.getUploadFilePath();
     const chunkSize = this.UPLOAD_CHUNK_SIZE;
 
     // Compose key to preserve existing S3 layout for parity
     const fileName = fileNameTemplate(this._namePrefix, getTimeString(this._timezone, this._logger));
-    const key = `meeting-bot/${this._userId}/${fileName}${this.fileExtension}`;
+    const key = `meeting-bot/${this._userId}/${fileName}${this.compressedFilePath ? '.mp4' : this.fileExtension}`;
 
     // Validate provider configuration before attempting upload
     provider.validateConfig();
@@ -657,6 +688,13 @@ class DiskUploader implements IUploader {
 
         if (!uploadSuccess) {
           throw new Error(`Failed to upload recording to ${provider.name}`);
+        }
+        if (this.participantTimeline && provider.uploadParticipantTimeline) {
+          try {
+            await provider.uploadParticipantTimeline(key, this._botId, this.participantTimeline);
+          } catch {
+            this._logger.warn('Participant timeline upload unavailable', { botId: this._botId });
+          }
         }
         const durationMs = Date.now() - startedAt;
         this._logger.info(`Object storage upload success via ${provider.name}. Duration: ${durationMs} ms, Size: unknown (streamed). Key: ${key}`);
@@ -770,6 +808,7 @@ class DiskUploader implements IUploader {
         throw new Error(`Unable to access the temp recording file on disk: ${this._userId} ${this._botId}`);
       }
 
+      if (!this.compressedFilePath) await this.reportProcessing('encoding');
       const goodToGo = await this.finalizeDiskWriting();
 
       if (this.forceUpload) {
@@ -778,6 +817,7 @@ class DiskUploader implements IUploader {
         throw new Error(`Unable to finalise the temp recording file: ${this._userId} ${this._botId}`);
       }
 
+      await this.reportProcessing('uploading');
       let uploadResult = false;
       // Upload recording to configured storage
       if (config.uploaderType === 'screenapp') {
@@ -789,11 +829,9 @@ class DiskUploader implements IUploader {
         throw new Error(`Unsupported UPLOADER_TYPE configuration: ${config.uploaderType}`);
       }
 
-      // Delete temp file after the upload is finished
-      await this.deleteTempFileAsync();
-
       // Send optional notifications on success
       if (uploadResult) {
+        await this.deleteTempFileAsync();
         try {
           const payload: RecordingCompletedPayload = {
             recordingId: this.lastRecordingId ?? this._tempFileId,
@@ -817,11 +855,17 @@ class DiskUploader implements IUploader {
         }
       }
 
+      if (!uploadResult) await this.reportProcessing('failed');
       return uploadResult;
     } catch (err) {
+      await this.reportProcessing('failed');
       this._logger.info('Unable to upload recording to server...', { error: err, userId: this._userId, teamId: this._teamId });
       return false;
     }
+  }
+
+  public setParticipantTimeline(timeline: ParticipantTimeline): void {
+    this.participantTimeline = timeline;
   }
 }
 
