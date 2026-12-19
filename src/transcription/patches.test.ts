@@ -47,3 +47,37 @@ test('unchanged model patches never become corrections', () => {
   assert.equal(result.applied.length, 0);
   assert.equal(result.segments[0].text, 'Hello');
 });
+
+test('locates a unique exact quote despite invalid offsets and returns code-point ranges', () => {
+  const result = apply([{ ...patch, original: 'and', replacement: 'plus', start: -1, end: 999 }]);
+  assert.equal(result.segments[0].text, '😀 한국 gloomit plus gloomit');
+  assert.equal(result.applied[0].start, 13);
+  assert.equal(result.applied[0].end, 16);
+  assert.deepEqual(result.applied[0].correctedRange, { segmentId: 's1', start: 13, end: 17 });
+});
+
+test('checks chunk ownership against the located quote', () => {
+  const candidate = { ...patch, original: 'and', replacement: 'plus', start: 5, end: 8 };
+  const proposal = { sourceHash: 'hash', patches: [candidate], unresolved: [] };
+  const inside = validateAndApplyCorrections(original, [{ ...proposal, owned: [{ segmentId: 's1', start: 13, end: 16 }] }]);
+  const outside = validateAndApplyCorrections(original, [{ ...proposal, owned: [{ segmentId: 's1', start: 5, end: 8 }] }]);
+  assert.equal(inside.applied.length, 1);
+  assert.equal(outside.rejected[0].reason, 'Outside chunk ownership');
+});
+
+test('rejects a repeated quote when offsets do not identify an exact occurrence', () => {
+  assert.equal(apply([{ ...patch, start: 6 }]).rejected[0].reason, 'Ambiguous source quote');
+});
+
+test('rejects a missing, empty or differently cased quote', () => {
+  for (const original of ['absent', '', 'Gloomit']) {
+    const result = apply([{ ...patch, original }]);
+    assert.equal(result.rejected[0].reason, 'Source quote mismatch');
+  }
+});
+
+test('rejects a quote that splits a Unicode code point', () => {
+  const result = apply([{ ...patch, original: '\uD83D', start: 0, end: 1 }]);
+  assert.equal(result.rejected[0]?.reason, 'Source quote mismatch');
+  assert.equal(result.segments[0].text, original.segments[0].text);
+});
