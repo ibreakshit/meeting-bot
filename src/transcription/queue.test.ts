@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, test } from 'node:test';
 import { createClient } from 'redis';
+import { WorkerApi } from './workerApi';
 import { TranscriptQueue, transcriptJobId } from './queue';
 import { RedisLedger } from '../scheduler/queue';
 import type { DispatchRecord, RecordingPayload } from '../scheduler/types';
@@ -185,4 +186,53 @@ test('formatting swaps original and corrected together and can restore both prio
   assert.equal((await queue.get(jobId))?.original?.revisionId, 'orig');
   assert.equal((await queue.get(jobId))?.latestCorrection?.revisionId, 'corr');
   assert.equal(await queue.isIdle(), true);
+});
+
+test('worker HTTP API authenticates a dedicated key and fences concurrent and expired claims', async () => {
+  const { createHash } = await import('node:crypto');
+  const { createTranscriptionWorkerApp } = await import('../scheduler/transcriptionWorker');
+  const digest = (key: string) => createHash('sha256').update(key).digest('hex');
+  let allowed = digest('m5-fixture-key');
+  const server = createTranscriptionWorkerApp(queue, async () => allowed).listen(0, '127.0.0.1');
+  try {
+    await new Promise<void>(resolve => server.once('listening', resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const post = (path: string, body = {}, key = 'm5-fixture-key') =>
+      fetch(`http://127.0.0.1:${address.port}/${path}`, {
+        method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+    await ledger.addRecording(payload);
+    assert.equal((await post('claim', {}, 'mcp-fixture-key')).status, 401);
+    assert.equal((await post('claim', {}, '')).status, 401);
+    const attempts = await Promise.all([post('claim'), post('claim')]);
+    assert.deepEqual(attempts.map(response => response.status).sort(), [200, 204]);
+    const first = await attempts.find(response => response.ok && response.status === 200)!.json() as { jobId: string; token: string; attempt: number };
+    assert.equal(first.attempt, 1);
+    const finish = (token: string, key?: string) =>
+      post(`${first.jobId}/finish`, { token, update: { correctionState: 'skipped' } }, key);
+    assert.equal((await finish(randomUUID())).status, 409);
+    await client.zAdd(`${config.queueName}:transcripts:leases`, { score: 0, value: first.jobId });
+    assert.equal((await finish(first.token)).status, 409);
+    const second = await (await post('claim')).json() as typeof first;
+    assert.equal(second.jobId, first.jobId);
+    assert.equal(second.attempt, 2);
+    assert.equal((await finish(first.token)).status, 409);
+    allowed = digest('rotated-fixture-key');
+    assert.equal((await finish(second.token)).status, 401);
+    assert.equal((await finish(second.token, 'rotated-fixture-key')).status, 409);
+    await client.zAdd(`${config.queueName}:transcripts:leases`, { score: 0, value: first.jobId });
+    const worker = new WorkerApi(new URL(`http://127.0.0.1:${address.port}/`), 'rotated-fixture-key', new AbortController().signal);
+    const claim = await worker.claim();
+    assert.ok(claim);
+    assert.equal(await worker.renew(claim.jobId, claim.token), true);
+    assert.equal(await worker.publish(claim.jobId, claim.token, { originalState: 'running' }), true);
+    assert.equal((await worker.get(claim.jobId, claim.token))?.originalState, 'running');
+    assert.equal(await worker.fail(claim.jobId, claim.token, 'original', 'Transcription failed.'), true);
+    assert.equal((await queue.get(claim.jobId))?.originalState, 'failed');
+    assert.equal(await worker.finish(claim.jobId, claim.token), false);
+    assert.equal(await worker.claim(), null);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
 });
