@@ -15,7 +15,12 @@ import type { TranscriptStorage } from './storage';
 import type { ClaimedTranscriptJob, CorrectionChunk, CorrectionProposal, OriginalTranscript } from './types';
 
 export interface WorkerDependencies {
-  queue: TranscriptQueue; storage: TranscriptStorage; signal?: AbortSignal; now?: () => number;
+  queue: Pick<TranscriptQueue, 'renew' | 'publish' | 'finish' | 'fail'> & {
+    get(jobId: string, token: string): ReturnType<TranscriptQueue['get']>;
+  };
+  storage: TranscriptStorage;
+  restoreOriginal?: TranscriptStorage['restoreArtifacts'];
+  signal?: AbortSignal; now?: () => number;
   whisperx?: typeof runWhisperX; realign?: typeof realignTranscript; correction?: typeof proposeCorrections;
   countTokens?: import('./types').CorrectionBudget['countTokens'];
   summarize?: typeof buildCorrectionContext;
@@ -42,7 +47,7 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
     if (!await queue.publish(claim.jobId, claim.token, update)) throw new Error('Transcript ownership lost');
   };
   try {
-    let manifest = await queue.get(claim.jobId);
+    let manifest = await queue.get(claim.jobId, claim.token);
     if (!manifest) return;
     if (manifest.latestCorrection && manifest.correctionState === 'ready') {
       await queue.finish(claim.jobId, claim.token); return;
@@ -52,7 +57,7 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
     const fingerprint = await storage.downloadRecording(claim.source, audioPath, signal);
     if (manifest.fingerprint && manifest.fingerprint.sha256 !== fingerprint.sha256) throw new SourceConflictError('Recording content changed');
     let original;
-    if (manifest.original) original = await storage.restoreArtifacts(manifest.original, join(directory, 'original'), signal);
+    if (manifest.original) original = await (deps.restoreOriginal || storage.restoreArtifacts.bind(storage))(manifest.original, join(directory, 'original'), signal);
     else {
       await publish({ originalState: 'running' });
       const timeline = await storage.readParticipantTimeline(claim.source, signal);
@@ -73,7 +78,7 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
       await queue.finish(claim.jobId, claim.token, { correctionState: 'skipped', warnings: [...original.warnings, 'Automatic correction awaits model quality validation.'] }); return;
     }
     await publish({ correctionState: 'running' });
-    manifest = await queue.get(claim.jobId);
+    manifest = await queue.get(claim.jobId, claim.token);
     if (!manifest?.original) throw new Error('Published original unavailable');
     const display = JSON.parse(await readFile(original.display, 'utf8')) as Omit<OriginalTranscript, 'sourceHash'>;
     const source: OriginalTranscript = { ...display, sourceHash: manifest.original.sourceHash };

@@ -181,14 +181,16 @@ Calendar dispatches retain the event title, a plain-text invite description, org
 
 The transcript uses a display name when one participant accounts for at least 60% of the diarized speaker's time and at least 60% of its observed overlap. When several speakers meet both thresholds for the same name, they receive numbered names, starting with the longest matched talk time. History and downloads preserve the original speaker labels alongside available names. The private `meetingContext` artifact records the prompt and speaker mapping. Recordings without an observable timeline still transcribe.
 
-The scheduler source is `/home/ibreakshit/orca/releases/meeting-bot/meeting-processing-20261105`, preserving the live scheduler changes and adding encoding, transcription and correction indicators to the meeting drawer. The main checkout's uncommitted files were preserved. The host worker runs compiled code from `/home/ibreakshit/orca/releases/meeting-bot/correction-context-20261105` through the enabled user unit `meeting-bot-transcription.service`. Its private `EnvironmentFile` contains worker-only Redis/S3 credentials and WhisperX paths, without Google OAuth credentials. Redis and S3 use loopback ports 6379 and 9000; Whisper and Gemma use 8090 and 8091. The worker never starts, stops or reconfigures model services. Check `modelctl status` when diagnosing inference failures.
+The m5 service pulls one job at a time through the scheduler's dedicated worker listener. Configure `TRANSCRIPTION_WORKER_KEY_DIGEST_FILE` with a mounted directory containing the hex SHA-256 digest of a dedicated random worker key. Replace or remove the file to rotate or revoke access. Publish the listener (`TRANSCRIPTION_WORKER_PORT`, default 3002) on uvm loopback and expose it through HTTPS Tailscale Serve. The main dashboard listener serves the browser and MCP routes. Redis remains on uvm.
+
+Install [the user unit](../../scripts/transcription/meeting-bot-transcription.service) on m5 and point `~/.local/opt/meeting-bot-transcription/worker` at the built release. Install Node at `~/.local/bin/node`, enable user lingering, and set the private environment file with `TRANSCRIPTION_WORKER_API_URL`, `TRANSCRIPTION_WORKER_KEY` and the existing `S3_*` settings. Grant the worker RustFS permission to read recordings and their participant sidecars and to put transcript objects. The scheduler supplies existing originals for active correction leases. Whisper and Gemma listen on m5 loopback ports 8090 and 8091. Check `modelctl status` when diagnosing inference failures.
 
 ```sh
 systemctl --user status meeting-bot-transcription.service
 journalctl --user -u meeting-bot-transcription.service -n 50 --no-pager
 ```
 
-Inspect or retry from the active release directory, replacing `ID` with the transcript job's 64-character identity:
+On uvm, inspect or retry from the active release directory, replacing `ID` with the transcript job's 64-character identity:
 
 ```sh
 TRANSCRIPTION_REDIS_URL=redis://127.0.0.1:6379 S3_BUCKET_NAME=recordings \
@@ -197,14 +199,14 @@ TRANSCRIPTION_REDIS_URL=redis://127.0.0.1:6379 S3_BUCKET_NAME=recordings \
   npm run transcription:retry -- --job-id ID --stage correction
 ```
 
-With the transcription service environment loaded, run a label-only revision during an idle queue window. Use the current original revision shown by the status command.
+With the uvm operator environment loaded, run a label-only revision during an idle queue window. Use the current original revision shown by the status command.
 
 ```sh
 npm run start:transcription -- relabel --job-id ID --revision CURRENT_REVISION
 npm run start:transcription -- relabel --job-id ID --revision CURRENT_REVISION --rollback-to PREVIOUS_REVISION
 ```
 
-The command reads the saved Meet timeline, diarization, and original transcript artifacts. It preserves text, timing, and diarization IDs, and publishes only when it adds labels while preserving all existing assignments. It reports the old and candidate assignments for an unchanged or skipped revision. It requires a ready original and a completed correction stage with no published correction. Previous original revisions remain available for rollback.
+Set `TRANSCRIPTION_PYTHON` and `TRANSCRIPTION_WHISPERX_ROOT` to the local WhisperX installation for relabel rendering. Set `TRANSCRIPTION_GEMMA_URL` to the existing m5 tailnet endpoint for paragraph formatting. The command reads the saved Meet timeline, diarization, and original transcript artifacts. It preserves text, timing, and diarization IDs, and publishes only when it adds labels while preserving all existing assignments. It reports the old and candidate assignments for an unchanged or skipped revision. It requires a ready original and a completed correction stage with no published correction. Previous original revisions remain available for rollback.
 
 Long speaker turns receive paragraph positions from the configured Gemma E4B endpoint. If formatting inference fails or times out, the worker uses pause and sentence boundaries. The display stores offsets separately from ASR text and correction ranges. TXT uses paragraph spacing and matched subtitle payloads use inline breaks within existing cues.
 

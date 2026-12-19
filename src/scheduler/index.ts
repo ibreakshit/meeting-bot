@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import type { Server } from 'node:http';
+import { createTranscriptionWorkerApp } from './transcriptionWorker';
 import { eraseMeetingObjects, eraseWorkerArtifacts, purgeCalendarOccurrences } from './meetingDeletion';
 import { S3Client } from '@aws-sdk/client-s3';
 import { TranscriptQueue } from '../transcription/queue';
@@ -15,6 +18,11 @@ import { createSchedulerApp } from './web';
 export async function main(args: string[] = process.argv.slice(2)): Promise<void> {
   if (args.some(argument => argument !== '--init')) throw new Error('Usage: scheduler [--init]');
   const config = loadConfig();
+  const digestFile = process.env.TRANSCRIPTION_WORKER_KEY_DIGEST_FILE;
+  const workerPort = Number(process.env.TRANSCRIPTION_WORKER_PORT || 3002);
+  if (digestFile && (!Number.isInteger(workerPort) || workerPort < 1 || workerPort > 65535 || workerPort === config.port)) {
+    throw new Error('Invalid transcription worker listener port');
+  }
   const client = createClient({ url: config.redisUrl, disableOfflineQueue: true,
     socket: { connectTimeout: 5000, reconnectStrategy: retries => Math.min(500 * (retries + 1), 5000) } })
     .withCommandOptions({ timeout: 5000 });
@@ -49,15 +57,21 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
       await store.update(state => purgeCalendarOccurrences(state, deletedMembers));
     });
     const app = createSchedulerApp({ config, crypto, store, google, ledger, runtime, transcriptQueue, transcriptStorage, s3, deleteMeeting });
-    const server = app.listen(config.port, '0.0.0.0');
+    const servers = [app.listen(config.port, '0.0.0.0')];
+    if (digestFile) servers.push(createTranscriptionWorkerApp(transcriptQueue, async () => {
+      try { return await readFile(digestFile, 'utf8'); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error; }
+    }, transcriptStorage).listen(workerPort, '0.0.0.0'));
+    const listening = (server: Server) =>
+      new Promise<void>((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
     let shuttingDown = false;
     const shutdown = async () => {
       if (shuttingDown) return;
       shuttingDown = true;
-      const cutoff = setTimeout(() => server.closeAllConnections(), 10_000);
+      const cutoff = setTimeout(() => servers.forEach(server => server.closeAllConnections()), 10_000);
       cutoff.unref();
       await runtime.stop();
-      await new Promise<void>(resolve => { server.close(() => resolve()); server.closeIdleConnections(); });
+      await Promise.all(servers.map(server => new Promise<void>(resolve => { server.close(() => resolve()); server.closeIdleConnections(); })));
       clearTimeout(cutoff);
       if (client.isOpen) await client.quit();
     };
@@ -71,7 +85,7 @@ export async function main(args: string[] = process.argv.slice(2)): Promise<void
     process.once('SIGINT', handleShutdown);
     process.once('SIGTERM', handleShutdown);
     try {
-      await new Promise<void>((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+      await Promise.all(servers.map(listening));
       await runtime.start();
       console.log(`Calendar scheduler ready on port ${config.port} with ${config.workers.length} configured workers`);
     } catch (error) { await shutdown(); throw error; }

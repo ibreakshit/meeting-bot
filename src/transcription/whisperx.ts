@@ -16,7 +16,7 @@ async function runnerEnvironment(config: TranscriptionConfig): Promise<NodeJS.Pr
     if (/^python\d/.test(name)) libraries.unshift(join(venv, 'lib', name, 'site-packages/av.libs'));
   }
   return { ...process.env,
-    PATH: [join(venv, 'bin'), join(config.aiRoot, 'runtimes/nemo-speech-0.3.0-vulkan/bin'), process.env.PATH].filter(Boolean).join(':'),
+    PATH: [join(venv, 'bin'), process.env.NEMO_SPEECH_BIN_DIR || join(config.aiRoot, 'runtimes/nemo-speech-0.3.0-vulkan/bin'), process.env.PATH].filter(Boolean).join(':'),
     LD_LIBRARY_PATH: [...libraries, process.env.LD_LIBRARY_PATH].filter(Boolean).join(':'),
     PYTHONPATH: [config.whisperxRoot, process.env.PYTHONPATH].filter(Boolean).join(':'),
     NEMO_SPEECH_MODEL_DIR: process.env.NEMO_SPEECH_MODEL_DIR || join(config.aiRoot, 'models/gguf/nemotron-diarization'),

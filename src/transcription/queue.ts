@@ -79,8 +79,11 @@ return false
 `;
 const UPDATE = COMMON + `
 if not owned(ARGV[2], ARGV[3]) then return false end
-local job = cjson.decode(redis.call('HGET', KEYS[1], ARGV[2]))
+local raw = redis.call('HGET', KEYS[1], ARGV[2])
+if not raw then return false end
+local job = cjson.decode(raw)
 if not eligible(job.source) then return false end
+if ARGV[4] == 'read' then return raw end
 if ARGV[4] == 'renew' then
   redis.call('ZADD', KEYS[3], now + 120000, ARGV[2]); return true
 end
@@ -192,10 +195,14 @@ export class TranscriptQueue {
     await this.client.eval('local t=redis.call(\'TIME\'); return redis.call(\'SET\', KEYS[1], tonumber(t[1])*1000+math.floor(tonumber(t[2])/1000), \'NX\')', { keys: [this.keys[5]], arguments: [] });
   }
   async ensureJob(source: RecordingSource): Promise<string> { return String(await this.run(ENSURE, [transcriptJobId(source), JSON.stringify(source)])); }
-  async claim(ownerId: string): Promise<ClaimedTranscriptJob | null> {
+  async claim(ownerId: string, tokenPrefix = ''): Promise<ClaimedTranscriptJob | null> {
     if (!ownerId) throw new Error('Worker identity required');
-    const raw = await this.run(CLAIM, [randomUUID()]);
+    const raw = await this.run(CLAIM, [tokenPrefix + randomUUID()]);
     return typeof raw === 'string' ? JSON.parse(raw) as ClaimedTranscriptJob : null;
+  }
+  async getOwned(jobId: string, token: string): Promise<TranscriptManifest | null> {
+    const raw = await this.run(UPDATE, [jobId, token, 'read']);
+    return this.parseManifest(typeof raw === 'string' ? raw : null);
   }
   async renew(jobId: string, token: string): Promise<boolean> { return Boolean(await this.run(UPDATE, [jobId, token, 'renew', '{}'])); }
   async publish(jobId: string, token: string, update: ManifestUpdate): Promise<boolean> {
@@ -212,9 +219,9 @@ export class TranscriptQueue {
     const action = typeof revision === 'string' ? 'rollback' : revision ? ('revisionId' in revision ? 'publish' : 'format') : 'release';
     return Boolean(await this.run(RELABEL, [jobId, token, expectedRevision, action, typeof revision === 'string' ? revision : JSON.stringify(revision ?? null)]));
   }
-  async fail(jobId: string, token: string, stage: 'original' | 'correction', error: string): Promise<void> {
+  async fail(jobId: string, token: string, stage: 'original' | 'correction', error: string): Promise<boolean> {
     // Browser-facing errors are deliberately supplied as safe stage summaries.
-    await this.finish(jobId, token, { [stage === 'original' ? 'originalState' : 'correctionState']: 'failed', ...(stage === 'original' ? { correctionState: 'skipped' as const } : {}), error });
+    return this.finish(jobId, token, { [stage === 'original' ? 'originalState' : 'correctionState']: 'failed', ...(stage === 'original' ? { correctionState: 'skipped' as const } : {}), error });
   }
   async retryCorrection(jobId: string): Promise<boolean> {
     return Boolean(await this.run(COMMON + `
@@ -239,7 +246,9 @@ return true
     return jobs.map(raw => JSON.parse(raw) as TranscriptManifest).filter(job => job.original && job.originalState === 'ready');
   }
   async get(jobId: string): Promise<TranscriptManifest | null> {
-    const raw = await this.client.hGet(this.keys[0], jobId);
+    return this.parseManifest(await this.client.hGet(this.keys[0], jobId));
+  }
+  private parseManifest(raw: string | null): TranscriptManifest | null {
     if (!raw) return null;
     const job = JSON.parse(raw) as TranscriptManifest;
     // Redis cjson encodes empty Lua tables as objects.
