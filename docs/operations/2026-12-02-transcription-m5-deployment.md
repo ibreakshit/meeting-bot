@@ -1,5 +1,8 @@
 # Transcription recovery on m5
 
+This record describes the December 2 SSH-based recovery.
+The December 19 [leased-worker cutover](../analysis/transcription-m5.md#from-the-ssh-bridge-to-leased-jobs) replaced that production path.
+
 ## Failure and repair
 
 The November 4 release (`transcription-15e8c95-20261104T120631Z`) ran `whisperx_runner.py` from the transcription user service. The archived m6 service enablement and release configuration place the pre-migration NeMo VAD, diarization, and CrispASR alignment on m6, where the transcription service ran. WhisperX called whisper.cpp over HTTP. The November 20 migration moved the service to uvm and excluded `Workspace/ai/runtimes/nemo-speech-0.3.0-vulkan/`. The existing `m5-inference-bridge` forwarded Whisper and Gemma to m5. The Python runner still initialized VAD on uvm, where the missing executable stopped it before the first Whisper request.
