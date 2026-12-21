@@ -22,6 +22,8 @@ Changing only the sync mode to variable frame rate matched the source count of 7
 The faster preset alone still duplicated frames, and fixed 15 fps discarded source frames.
 [PR #13](https://github.com/ibreakshit/meeting-bot/pull/13) adopted variable frame rate and kept the existing quality and resolution bounds.
 The benchmark measures one clip on uvm and leaves full-meeting speed dependent on the recording.
+The earlier compression rollout had established that the worker should upload the original if a candidate fails validation or offers no size savings.
+Browser checks used installed Chrome for H.264 playback when bundled Chromium lacked codec support.
 See [known issues](../troubleshooting/known-issues.md) for earlier observations.
 
 ## History

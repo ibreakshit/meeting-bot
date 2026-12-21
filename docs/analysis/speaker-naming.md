@@ -4,6 +4,11 @@ Calendar metadata supplies terms to ASR and helps reconcile participant display 
 Invitees and speakers are different populations, and names are assigned using time-aligned speech from diarization and observations of the meeting UI.
 The [calendar-hint experiment](transcript-experiments.md#calendar-hints) measures vocabulary effects separately.
 
+The November vision trials read tightly cropped indicators more reliably than full meeting screenshots.
+The full-gallery cases needed better evidence for several participants speaking at once, so automatic naming was deferred at the first rollout.
+The project later used direct UI observations for Meet, Teams and Zoom.
+See the [vision validation](../testing/transcripts/2026-11-04-vision-validation.md).
+
 ## Meet
 
 [PR #16](https://github.com/ibreakshit/meeting-bot/pull/16) captured names and speech activity from the People panel.
