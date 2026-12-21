@@ -86,6 +86,19 @@ test('requires explicit initialization and strict AOF configuration', async () =
   finally { await client.configSet('appendfsync', 'always'); }
 });
 
+test('reads legacy empty member lists as arrays and preserves arrays on updates', async () => {
+  const meeting = { ...record(), source: 'manual', state: 'completed' };
+  await client.hSet(key('dispatches'), meeting.botId, JSON.stringify({ ...meeting, memberInstanceKeys: {} }));
+  await client.zAdd(key('history'), { value: meeting.botId, score: meeting.pushedAt });
+
+  assert.deepEqual((await ledger.listDispatches())[0].memberInstanceKeys, []);
+  assert.deepEqual((await ledger.history())[0].memberInstanceKeys, []);
+  await ledger.observe(meeting.botId, { calendarChangedAt: meeting.pushedAt });
+  const updated = await client.hGet(key('dispatches'), meeting.botId);
+  assert.ok(updated);
+  assert.deepEqual(JSON.parse(updated).memberInstanceKeys, []);
+});
+
 test('calendar title survives enqueue and result ingestion in durable history', async () => {
   const meeting = { ...record(), meetingTitle: 'Lili-o <> Jiho monthly' };
   await ledger.enqueue(meeting);

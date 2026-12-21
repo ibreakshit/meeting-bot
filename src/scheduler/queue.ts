@@ -11,6 +11,18 @@ import type {
 type LedgerConfig = Pick<SchedulerConfig, 'queueName' | 'resultList' | 'failureList' | 'workers'> & { transcriptionEnabled?: boolean; s3?: { bucket: string } };
 type RedisClient = ReturnType<typeof createClient>;
 
+function normalizeDispatch(record: DispatchRecord): DispatchRecord {
+  const members: unknown = record.memberInstanceKeys;
+  if (members && typeof members === 'object' && !Array.isArray(members) && Object.keys(members).length === 0) {
+    record.memberInstanceKeys = [];
+  }
+  return record;
+}
+
+function parseDispatch(raw: string): DispatchRecord {
+  return normalizeDispatch(JSON.parse(raw) as DispatchRecord);
+}
+
 export interface LedgerDiagnostic {
   kind: string;
   source?: string;
@@ -57,8 +69,17 @@ local function callActive(record)
   -- Progress callbacks can precede a worker retry or a final result.
   return not record.outcome or record.outcome.status == 'unknown'
 end
+local function encodeRecord(record)
+  local members = record.memberInstanceKeys
+  if next(members) ~= nil then return cjson.encode(record) end
+  -- Redis Lua cjson encodes an empty table as an object. Write the empty array explicitly.
+  record.memberInstanceKeys = nil
+  local encoded = cjson.encode(record)
+  record.memberInstanceKeys = members
+  return string.sub(encoded, 1, -2) .. ',"memberInstanceKeys":[]}'
+end
 local function saveRecord(record)
-  redis.call('HSET', KEYS[2], record.botId, cjson.encode(record))
+  redis.call('HSET', KEYS[2], record.botId, encodeRecord(record))
 end
 local function visibleHistory(botId, timestamp)
   redis.call('ZADD', KEYS[4], timestamp, botId)
@@ -97,7 +118,7 @@ if existing then
   if candidate.source == 'manual' and existing.payload.url ~= candidate.payload.url then
     return redis.error_reply('Invitation request was already submitted for another target')
   end
-  return cjson.encode(existing)
+  return encodeRecord(existing)
 end
 local previous = nil
 if replaces ~= '' then
@@ -165,7 +186,7 @@ if blocker then
       membership[member] = true
     end
   end
-  local encoded = cjson.encode(blocker)
+  local encoded = encodeRecord(blocker)
   -- Other members of a failed dispatch may now belong to rescheduled jobs.
   for _, member in ipairs(additions) do
     redis.call('HSET', KEYS[3], member, blocker.botId)
@@ -184,13 +205,13 @@ if previous then
     end
   end
 end
-local encoded = cjson.encode(candidate)
+local encoded = encodeRecord(candidate)
 local oldEncoded = nil
 if previous then
   previous.state = 'removed'
   previous.removedBeforePickup = true
   previous.reason = 'replaced before pickup'
-  oldEncoded = cjson.encode(previous)
+  oldEncoded = encodeRecord(previous)
 end
 if previous and redis.call('LREM', KEYS[8], 1, previous.serializedPayload) ~= 1 then return false end
 if previous then
@@ -208,7 +229,7 @@ return encoded
 const REMOVE_SCRIPT = SCRIPT_COMMON + `
 local record = loadRecord(ARGV[2])
 if not record then return false end
-if nonblocking(record) then return cjson.encode(record) end
+if nonblocking(record) then return encodeRecord(record) end
 if record.state ~= 'queued' or record.outcome then return false end
 for _, member in ipairs(record.memberInstanceKeys) do
   if record.source ~= 'join-now' and redis.call('HGET', KEYS[3], member) ~= record.botId then return false end
@@ -216,7 +237,7 @@ end
 record.state = 'removed'
 record.removedBeforePickup = true
 record.reason = ARGV[3]
-local encoded = cjson.encode(record)
+local encoded = encodeRecord(record)
 if redis.call('LREM', KEYS[8], 1, record.serializedPayload) ~= 1 then return false end
 redis.call('HSET', KEYS[2], record.botId, encoded)
 visibleHistory(record.botId, ARGV[4])
@@ -242,7 +263,7 @@ for _, member in ipairs(members) do
     end
   end
 end
-local encoded = cjson.encode(record)
+local encoded = encodeRecord(record)
 redis.call('HSET', KEYS[2], record.botId, encoded)
 for _, member in ipairs(additions) do redis.call('HSET', KEYS[3], member, record.botId) end
 return true
@@ -294,7 +315,7 @@ else
   if not record[kind] then record[kind] = {} end
   table.insert(record[kind], report)
 end
-local encoded = cjson.encode(record)
+local encoded = encodeRecord(record)
 -- Raw recording delivery is diagnostic evidence, separate from serialized UI records.
 if kind == 'recording' then redis.call('HSET', KEYS[6], ARGV[6], ARGV[3]) end
 redis.call('HSET', KEYS[2], record.botId, encoded)
@@ -333,7 +354,7 @@ if update.valid and record then
     end
   end
   mergeRecording(record, update.recording)
-  encoded = cjson.encode(record)
+  encoded = encodeRecord(record)
 else
   archive = cjson.encode({kind = update.valid and 'unscheduled result' or 'malformed result', source = KEYS[10], raw = ARGV[2], error = update.error, receivedAt = tonumber(ARGV[5])})
 end
@@ -567,7 +588,7 @@ export class RedisLedger {
   }
 
   async listDispatches(): Promise<DispatchRecord[]> {
-    return Object.values(await this.client.hGetAll(this.keys[1])).map(raw => JSON.parse(raw) as DispatchRecord);
+    return Object.values(await this.client.hGetAll(this.keys[1])).map(parseDispatch);
   }
 
   async pendingPayloads(): Promise<Set<string>> { return new Set(await this.client.lRange(this.config.queueName, 0, -1)); }
@@ -598,12 +619,12 @@ export class RedisLedger {
         !old.roomId && parseJoinLink(old.payload.url)?.roomId === link.roomId).map(old => [old.botId, true]))
       : {};
     const raw = await this.run(ENQUEUE_SCRIPT, [JSON.stringify(candidate), replacesBotId ?? '', String(Date.now()), JSON.stringify(legacyRoomOwners)]);
-    return typeof raw === 'string' ? JSON.parse(raw) as DispatchRecord : null;
+    return typeof raw === 'string' ? parseDispatch(raw) : null;
   }
 
   async remove(botId: string, reason: string): Promise<DispatchRecord | null> {
     const raw = await this.run(REMOVE_SCRIPT, [botId, reason, String(Date.now())]);
-    return typeof raw === 'string' ? JSON.parse(raw) as DispatchRecord : null;
+    return typeof raw === 'string' ? parseDispatch(raw) : null;
   }
 
   async attachMembers(botId: string, memberKeys: string[]): Promise<boolean> {
@@ -691,7 +712,7 @@ export class RedisLedger {
       if (typeof started !== 'string' || !started.startsWith('{')) return refusal(started);
       try {
         const plan = JSON.parse(started) as { record: DispatchRecord; transcriptIds: string[] | Record<string, never> };
-        await erase(plan.record, Array.isArray(plan.transcriptIds) ? plan.transcriptIds : []);
+        await erase(normalizeDispatch(plan.record), Array.isArray(plan.transcriptIds) ? plan.transcriptIds : []);
         if (await this.run(DELETE_SCRIPT, [botId, 'finish'], extraKeys) !== 'deleted') throw new Error();
       } catch {
         throw new MeetingDeletionError(503, 'Deletion is incomplete. Some meeting data may already be gone. Retry Delete to finish.');
@@ -704,7 +725,7 @@ export class RedisLedger {
   async history(): Promise<DispatchRecord[]> {
     const ids = await this.client.zRange(this.keys[3], 0, -1, { REV: true });
     if (ids.length === 0) return [];
-    return (await this.client.hmGet(this.keys[1], ids)).filter((raw): raw is string => raw !== null).map(raw => JSON.parse(raw) as DispatchRecord);
+    return (await this.client.hmGet(this.keys[1], ids)).filter((raw): raw is string => raw !== null).map(parseDispatch);
   }
 
   async diagnostics(): Promise<LedgerDiagnostic[]> {
