@@ -1,15 +1,26 @@
+import { parseJoinLink } from './links';
 import type { BotSettings, DispatchRecord, MeetingGroup, PlannerAction } from './types';
 
 export function blocksDispatch(dispatch: DispatchRecord, scheduledStart?: number): boolean {
-  if (dispatch.source === 'join-now') return false;
+  if (dispatch.source === 'join-now' && dispatch.adoptedScheduledStart === undefined) return false;
   const removedBeforePickup = dispatch.state === 'removed' && dispatch.removedBeforePickup === true;
+  const recordedStart = dispatch.adoptedScheduledStart ?? dispatch.scheduledStart;
   const failedAtAnotherStart = dispatch.outcome?.status === 'failed' && scheduledStart !== undefined &&
-    Number.isFinite(dispatch.scheduledStart) && dispatch.scheduledStart !== scheduledStart;
+    Number.isFinite(recordedStart) && recordedStart !== scheduledStart;
   return !removedBeforePickup && !failedAtAnotherStart;
 }
 
 const sharesIdentity = (group: MeetingGroup, dispatch: DispatchRecord): boolean =>
   group.memberKeys.some(key => dispatch.memberInstanceKeys.includes(key));
+
+export function activeDispatch(dispatch: DispatchRecord): boolean {
+  return ['queued', 'picked_up', 'unknown'].includes(dispatch.state) &&
+    (!dispatch.outcome || dispatch.outcome.status === 'unknown');
+}
+
+export function dispatchRoom(dispatch: DispatchRecord): string | undefined {
+  return dispatch.roomId || parseJoinLink(dispatch.payload.url)?.roomId;
+}
 
 function executionChanges(group: MeetingGroup, dispatch: DispatchRecord): string[] {
   const changes: string[] = [];
@@ -37,7 +48,25 @@ function removalReason(group: MeetingGroup | undefined, now: number, leadSeconds
 export function plan(groups: MeetingGroup[], dispatches: DispatchRecord[], pendingPayloads: Set<string>, now: number, leadSeconds: number, appearance?: BotSettings): PlannerAction[] {
   const actions: PlannerAction[] = [];
   const retained = dispatches.filter(dispatch => blocksDispatch(dispatch));
+  const due = groups.filter(group => group.join && group.primary && now >= group.start - leadSeconds * 1000 && now < group.end)
+    .sort((a, b) => a.start - b.start || (a.memberKeys[0] < b.memberKeys[0] ? -1 : a.memberKeys[0] > b.memberKeys[0] ? 1 : 0));
+  const occupied = new Set<MeetingGroup>();
+  const adopting = new Set<DispatchRecord>();
+  const active = dispatches.filter(activeDispatch).sort((a, b) => a.pushedAt - b.pushedAt || a.botId.localeCompare(b.botId));
+  for (const group of due) {
+    const room = group.primary?.link?.roomId;
+    const occupants = active.filter(dispatch => room && dispatchRoom(dispatch) === room &&
+      group.start < dispatch.scheduledEnd && dispatch.scheduledStart < group.end);
+    const owner = occupants.find(dispatch => sharesIdentity(group, dispatch)) || occupants[0];
+    if (!owner) continue;
+    occupied.add(group);
+    if (!sharesIdentity(group, owner)) {
+      adopting.add(owner);
+      actions.push({ type: 'adopt', dispatch: owner, group });
+    }
+  }
   for (const dispatch of dispatches) {
+    if (adopting.has(dispatch)) continue;
     if (dispatch.source === 'join-now') {
       if (dispatch.state === 'queued' && pendingPayloads.has(dispatch.serializedPayload) && now >= dispatch.scheduledEnd) {
         actions.push({ type: 'remove', dispatch, reason: 'Join Now expired before pickup' });
@@ -45,7 +74,10 @@ export function plan(groups: MeetingGroup[], dispatches: DispatchRecord[], pendi
       continue;
     }
     if (!blocksDispatch(dispatch)) continue;
-    const matches = groups.filter(group => sharesIdentity(group, dispatch));
+    const identityMatches = groups.filter(group => sharesIdentity(group, dispatch));
+    // An unavailable snapshot of the prior identity can linger on another calendar.
+    const available = identityMatches.filter(group => group.members.some(member => member.sourceStatus !== 'unavailable'));
+    const matches = dispatch.adoptedScheduledStart !== undefined && available.length ? available : identityMatches;
     const pending = dispatch.state === 'queued' && pendingPayloads.has(dispatch.serializedPayload);
     if (dispatch.source === 'manual') {
       // Manual invitations are independent of calendar availability and decisions.
@@ -87,10 +119,8 @@ export function plan(groups: MeetingGroup[], dispatches: DispatchRecord[], pendi
       if (newFields.length || attachesMembers) actions.push({ type: 'annotate', dispatch, group, changedFields: newFields });
     }
   }
-  const due = groups.filter(group => group.join && group.primary && now >= group.start - leadSeconds * 1000 && now < group.end)
-    .sort((a, b) => a.start - b.start || (a.memberKeys[0] < b.memberKeys[0] ? -1 : a.memberKeys[0] > b.memberKeys[0] ? 1 : 0));
   for (const group of due) {
-    if (!retained.some(dispatch => sharesIdentity(group, dispatch) && blocksDispatch(dispatch, group.start))) {
+    if (!occupied.has(group) && !retained.some(dispatch => sharesIdentity(group, dispatch) && blocksDispatch(dispatch, group.start))) {
       actions.push({ type: 'enqueue', group });
     }
   }

@@ -1,7 +1,7 @@
 import { renderMcpKeys } from './mcpKeyView';
 import { groupDispatches, manualTitle, meetingTitle, pendingDispatch, scheduleGroup } from './meetingRead';
 import { joinNowMember } from './group';
-import { parseJoinLink } from './links';
+import { activeDispatch, dispatchRoom } from './planner';
 import { deleteMeetingUI } from './meetingDeletionView';
 import type { RecordingProgress } from './processing';
 import { historyRefreshScript } from './historyRefresh';
@@ -566,11 +566,10 @@ export function joinNowStatus(group: MeetingGroup, dispatches: DispatchRecord[])
   const link = joinNowMember(group)?.link;
   if (!link) return undefined;
   for (const dispatch of dispatches) {
-    if (!pendingDispatch(dispatch) ||
-      (dispatch.outcome && dispatch.outcome.status !== 'unknown')) continue;
+    if (!activeDispatch(dispatch)) continue;
     const statuses = dispatch.attempts?.at(-1)?.status || [];
     const sameOccurrence = dispatch.memberInstanceKeys.some(key => group.memberKeys.includes(key));
-    if (!sameOccurrence && (dispatch.roomId || parseJoinLink(dispatch.payload.url)?.roomId) !== link.roomId) continue;
+    if (!sameOccurrence && dispatchRoom(dispatch) !== link.roomId) continue;
     if (dispatch.state === 'queued') return { disabled: true, label: 'Queued', description: 'Waiting for an available worker' };
     if (dispatch.state === 'unknown') return { disabled: true, label: 'Status unknown', description: 'The worker has not confirmed the bot stopped' };
     if (statuses.includes('finished')) return { disabled: true, label: 'Finishing…', description: 'Waiting for the worker to confirm completion' };

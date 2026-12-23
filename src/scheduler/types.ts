@@ -176,6 +176,7 @@ export interface DispatchRecord {
   calendarContext?: CalendarContext;
   source?: 'manual' | 'join-now';
   roomId?: string;
+  adoptedScheduledStart?: number;
   payload: JobPayload;
   serializedPayload: string;
   memberInstanceKeys: string[];
@@ -203,6 +204,7 @@ export type DispatchObservation = Partial<Pick<DispatchRecord,
 export type PlannerAction =
   | { type: 'enqueue'; group: MeetingGroup }
   | { type: 'remove'; dispatch: DispatchRecord; reason: string }
+  | { type: 'adopt'; dispatch: DispatchRecord; group: MeetingGroup }
   | { type: 'replace'; dispatch: DispatchRecord; group: MeetingGroup }
   | { type: 'replace-manual'; dispatch: DispatchRecord }
   | { type: 'annotate'; dispatch: DispatchRecord; changedFields: string[]; group?: MeetingGroup };
