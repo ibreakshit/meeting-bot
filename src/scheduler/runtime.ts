@@ -2,7 +2,7 @@ import { calendarContext } from './calendarContext';
 import { randomUUID } from 'node:crypto';
 import { purgeCalendarOccurrences } from './meetingDeletion';
 import { buildGroups, calendarKey as occurrenceSource, instanceKey, joinNowMember } from './group';
-import { plan } from './planner';
+import { activeDispatch, dispatchRoom, plan } from './planner';
 import { GooglePollError } from './google';
 import { calendarKey } from './types';
 import { getBotSettings } from './settings';
@@ -96,7 +96,7 @@ export class SchedulerRuntime {
       return replay;
     }
     // Old ledger records predate roomId. Reuse active executions by parsing their existing URL.
-    const active = records.find(record => (!record.outcome || record.outcome.status === 'unknown') && ['queued', 'picked_up', 'unknown'].includes(record.state) && parseJoinLink(record.payload.url)?.roomId === link.roomId);
+    const active = records.find(record => activeDispatch(record) && dispatchRoom(record) === link.roomId);
     const botId = `manual-${request.requestId.toLowerCase()}`;
     const appearance = getBotSettings(this.store.read(), this.config.botName);
     const payload = { provider: link.provider, url: link.url, name: appearance.name,
@@ -184,6 +184,11 @@ export class SchedulerRuntime {
         const appearance = getBotSettings(this.store.read(), this.config.botName);
         const payload = { ...action.dispatch.payload, botId, name: appearance.name, thumbnailId: appearance.thumbnailId };
         await this.ledger.enqueue({ ...action.dispatch, botId, payload, serializedPayload: JSON.stringify(payload), pushedAt: this.now() }, action.dispatch.botId);
+      } else if (action.type === 'adopt') {
+        const member = action.group.primary;
+        if (member) await this.ledger.attachMembers(action.dispatch.botId, action.group.memberKeys, {
+          meetingTitle: member.event.summary?.trim(), calendarContext: calendarContext(member.event), scheduledStart: action.group.start,
+        });
       } else if (action.type === 'annotate') {
         if (action.group) await this.ledger.attachMembers(action.dispatch.botId, action.group.memberKeys);
         if (action.changedFields.length) await this.ledger.observe(action.dispatch.botId, {

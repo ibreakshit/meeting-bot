@@ -28,8 +28,13 @@ let containerCreated = false;
 let volumeCreated = false;
 const docker = (...args: string[]) => execFileSync('docker', args, { timeout: 30_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
-function record(botId = randomUUID(), members = [`instance:${botId}`]): DispatchRecord {
-  const payload = { botId, provider: 'google' as const, url: 'https://meet.google.com/abc-defg-hij', name: 'Fixture bot', timezone: 'UTC', eventId: 'fixture', teamId: 'fixture', userId: 'fixture', bearerToken: 'fixture-only' };
+const sharedRoom = 'https://meet.google.com/abc-defg-hij';
+function fixtureRoom(botId: string): string {
+  const code = botId.replace(/-/g, '').slice(0, 10).replace(/\d/g, digit => 'ghijklmnop'[Number(digit)]);
+  return `https://meet.google.com/${code.slice(0, 3)}-${code.slice(3, 7)}-${code.slice(7)}`;
+}
+function record(botId = randomUUID(), members = [`instance:${botId}`], url = fixtureRoom(botId)): DispatchRecord {
+  const payload = { botId, provider: 'google' as const, url, name: 'Fixture bot', timezone: 'UTC', eventId: 'fixture', teamId: 'fixture', userId: 'fixture', bearerToken: 'fixture-only' };
   return { botId, payload, serializedPayload: JSON.stringify(payload), memberInstanceKeys: members, pushedAt: Date.now(), scheduledStart: Date.now(), scheduledEnd: Date.now() + 60_000, state: 'queued' };
 }
 function completion(botId?: string, extra: Record<string, unknown> = {}): RecordingPayload {
@@ -157,7 +162,7 @@ test('a failed occurrence releases only the moved start for one new dispatch', a
 });
 
 test('concurrent manual invitations deduplicate by room and release only after an authoritative outcome', async () => {
-  const candidates = Array.from({ length: 12 }, () => ({ ...record(), source: 'manual' as const }));
+  const candidates = Array.from({ length: 12 }, () => ({ ...record(undefined, undefined, sharedRoom), source: 'manual' as const }));
   const invited = await Promise.all(candidates.map(candidate => ledger.enqueue(candidate)));
   assert.equal(new Set(invited.map(job => job?.botId)).size, 1);
   assert.equal((await ledger.pendingPayloads()).size, 1);
@@ -165,29 +170,84 @@ test('concurrent manual invitations deduplicate by room and release only after a
   assert.equal(active.source, 'manual');
   assert.equal(active.roomId, 'meet:abc-defg-hij');
   await client.lMove(config.queueName, config.workers[0].processingQueue, 'LEFT', 'RIGHT');
-  assert.equal((await ledger.enqueue({ ...record(), source: 'manual' }))?.botId, active.botId);
+  assert.equal((await ledger.enqueue({ ...record(undefined, undefined, sharedRoom), source: 'manual' }))?.botId, active.botId);
   await pushResult(completion(active.botId)); await ledger.ingestResults();
   assert.equal((await ledger.enqueue(candidates[0]))?.botId, active.botId, 'replaying a request cannot rejoin a completed meeting');
-  const fresh = await ledger.enqueue({ ...record(), source: 'manual' });
+  const fresh = await ledger.enqueue({ ...record(undefined, undefined, sharedRoom), source: 'manual' });
   assert.ok(fresh && fresh.botId !== active.botId, 'a new explicit invitation may reuse a finished room');
 });
 
 test('manual and calendar requests share an active room without duplicating the bot', async () => {
-  const scheduled = record(); await ledger.enqueue(scheduled);
-  const manual = { ...record(), source: 'manual' as const };
+  const scheduled = record(undefined, undefined, sharedRoom); await ledger.enqueue(scheduled);
+  const manual = { ...record(undefined, undefined, sharedRoom), source: 'manual' as const };
   manual.payload.url += '?authuser=fixture'; manual.serializedPayload = JSON.stringify(manual.payload);
   assert.equal((await ledger.enqueue(manual))?.botId, scheduled.botId);
   assert.equal((await ledger.pendingPayloads()).size, 1);
   await ledger.remove(scheduled.botId, 'fixture removal');
-  const active = { ...record(), source: 'manual' as const }; await ledger.enqueue(active);
-  assert.equal((await ledger.enqueue(record()))?.botId, active.botId);
+  const active = { ...record(undefined, undefined, sharedRoom), source: 'manual' as const }; await ledger.enqueue(active);
+  assert.equal((await ledger.enqueue(record(undefined, undefined, sharedRoom)))?.botId, active.botId);
   assert.equal((await ledger.pendingPayloads()).size, 1);
 });
 
+test('an overlapping calendar identity refreshes the active room claim atomically', async () => {
+  const original = record(undefined, undefined, sharedRoom);
+  await ledger.enqueue(original);
+  await client.lMove(config.queueName, config.workers[0].processingQueue, 'LEFT', 'RIGHT');
+  await ledger.observe(original.botId, { state: 'picked_up', changedFields: ['calendar unavailable'], calendarChangedAt: Date.now() });
+
+  const edited = { ...record(undefined, undefined, sharedRoom), scheduledStart: original.scheduledStart,
+    scheduledEnd: original.scheduledEnd, meetingTitle: 'Updated fixture', calendarContext: { attendees: [] } };
+  const immediate = { ...record(undefined, undefined, sharedRoom), source: 'join-now' as const };
+  const manual = { ...record(undefined, undefined, sharedRoom), source: 'manual' as const };
+  const jobs = await Promise.all([edited, immediate, manual].map(job => ledger.enqueue(job)));
+  assert.deepEqual(jobs.map(job => job?.botId), [original.botId, original.botId, original.botId]);
+  assert.equal((await ledger.pendingPayloads()).size, 0);
+  assert.equal(await client.hGet(key('instances'), edited.memberInstanceKeys[0]), original.botId);
+
+  await pushResult(completion(original.botId)); await ledger.ingestResults();
+  const [history] = await ledger.history();
+  assert.equal(history.meetingTitle, edited.meetingTitle);
+  assert.equal(history.changedFields, undefined);
+  assert.ok(history.memberInstanceKeys.includes(edited.memberInstanceKeys[0]));
+  assert.equal(history.serializedPayload, original.serializedPayload);
+  assert.equal((await ledger.enqueue(edited))?.botId, original.botId);
+});
+
+test('adoption preserves an earlier failed duplicate in History', async () => {
+  const duplicate = record(undefined, undefined, sharedRoom);
+  await ledger.enqueue(duplicate);
+  await client.lMove(config.queueName, config.workers[1].processingQueue, 'LEFT', 'RIGHT');
+  await pushResult({ ...completion(duplicate.botId), status: 'failed', error: {
+    type: 'WaitingAtLobbyRetryError', message: 'Fixture lobby timeout',
+  } }, true);
+  await ledger.ingestResults();
+
+  const active = { ...record(undefined, undefined, sharedRoom), scheduledStart: duplicate.scheduledStart };
+  await ledger.enqueue(active);
+  const context = { title: 'Edited fixture', attendees: [{ displayName: 'Fixture guest' }] };
+  assert.equal(await ledger.attachMembers(active.botId, duplicate.memberInstanceKeys, {
+    meetingTitle: context.title, calendarContext: context, scheduledStart: duplicate.scheduledStart,
+  }), true);
+  assert.equal(await client.hGet(key('instances'), duplicate.memberInstanceKeys[0]), active.botId);
+  assert.equal((await ledger.history()).find(job => job.botId === duplicate.botId)?.outcome?.status, 'failed');
+  const adopted = (await ledger.listDispatches()).find(job => job.botId === active.botId);
+  assert.deepEqual(adopted?.calendarContext, context);
+  assert.ok(adopted?.memberInstanceKeys.includes(duplicate.memberInstanceKeys[0]));
+});
+
+test('back-to-back calendar meetings may reuse a room', async () => {
+  const original = record(undefined, undefined, sharedRoom);
+  const later = { ...record(undefined, undefined, sharedRoom), scheduledStart: original.scheduledEnd,
+    scheduledEnd: original.scheduledEnd + 60_000 };
+  await ledger.enqueue(original);
+  assert.equal((await ledger.enqueue(later))?.botId, later.botId);
+  assert.equal((await ledger.pendingPayloads()).size, 2);
+});
+
 test('calendar replacement retains manual request bindings on the new execution', async () => {
-  const scheduled = record(); await ledger.enqueue(scheduled);
+  const scheduled = record(undefined, undefined, sharedRoom); await ledger.enqueue(scheduled);
   const member = `manual:${randomUUID()}`;
-  await ledger.enqueue({ ...record(randomUUID(), [member]), source: 'manual' });
+  await ledger.enqueue({ ...record(randomUUID(), [member], sharedRoom), source: 'manual' });
   const replacement = record(randomUUID(), scheduled.memberInstanceKeys);
   await ledger.enqueue(replacement, scheduled.botId);
   assert.equal(await client.hGet(key('instances'), member), replacement.botId);
@@ -464,7 +524,7 @@ test('late results resolve observation unknown without overwriting attached memb
   assert.equal(stored?.firstObservedAt, 123);
   assert.equal(stored?.logs?.length, 1);
   assert.ok(stored?.memberInstanceKeys.includes('newly-grouped-instance'));
-  assert.equal((await ledger.enqueue(record(randomUUID(), ['newly-grouped-instance'])))?.botId, job.botId);
+  assert.equal((await ledger.enqueue(record(randomUUID(), ['newly-grouped-instance'], job.payload.url)))?.botId, job.botId);
 });
 
 test('bounded visible history never expires dispatch identities or result deduplication', async () => {
@@ -726,10 +786,10 @@ test('a scheduled job and Join Now racing from an empty queue share one executio
 });
 
 test('Join Now respects a legacy active room when calendar identities differ', async () => {
-  const first = record();
+  const first = record(undefined, undefined, sharedRoom);
   await ledger.enqueue(first);
   await client.hSet(key('dispatches'), first.botId, JSON.stringify(first));
-  const immediate = { ...record(), source: 'join-now' as const };
+  const immediate = { ...record(undefined, undefined, sharedRoom), source: 'join-now' as const };
   immediate.payload.url += '?authuser=0';
   immediate.serializedPayload = JSON.stringify(immediate.payload);
   assert.equal((await ledger.enqueue(immediate))?.botId, first.botId);

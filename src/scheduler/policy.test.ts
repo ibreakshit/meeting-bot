@@ -199,6 +199,26 @@ test('a failed recurring occurrence becomes due at the new T-120s only after its
   assert.deepEqual(due, [{ type: 'enqueue', group: moved[0] }]);
 });
 
+test('a Google series split adopts the active bot in the same room', () => {
+  const recurring = { originalStartTime: { dateTime: iso(120) } };
+  const original = groups(state([event('old', 120, 1920, { ...recurring, iCalUID: 'series@google.com' })]));
+  assert.deepEqual(plan(original, [], new Set(), now, 120), [{ type: 'enqueue', group: original[0] }]);
+
+  const active = dispatch(original[0], { state: 'picked_up' });
+  const editedAt = now + 360_000;
+  const edited = groups(state([], [calendar([
+    event('new', 120, 1920, { ...recurring, iCalUID: 'series_R20261222T060000@google.com' }),
+  ], { lastSuccess: editedAt })]), editedAt);
+  assert.notDeepEqual(edited[0].memberKeys, original[0].memberKeys);
+  assert.deepEqual(plan(edited, [active], new Set(), editedAt, 120), [
+    { type: 'adopt', dispatch: active, group: edited[0] },
+  ]);
+  const adopted = { ...active, adoptedScheduledStart: edited[0].start, memberInstanceKeys: [...active.memberInstanceKeys, ...edited[0].memberKeys] };
+  assert.deepEqual(plan(edited, [adopted], new Set(), editedAt, 120), []);
+  const later = groups(state([event('later', 1920, 3720)]));
+  assert.ok(plan(later, [active], new Set(), now + 1800_000, 120).some(action => action.type === 'enqueue'));
+});
+
 test('claimed edits annotate input and decision changes without another join', () => {
   const record = dispatch(groups()[0], { state: 'picked_up' });
   const result = plan(groups(state([event('a', 30, 3600, { status: 'cancelled' })])), [record], new Set(), now, 60);

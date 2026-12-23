@@ -62,12 +62,32 @@ end
 local function nonblocking(record, scheduledStart)
   return record.state == 'removed' and record.removedBeforePickup == true
     or (scheduledStart ~= nil and type(record.outcome) == 'table' and record.outcome.status == 'failed'
-      and type(record.scheduledStart) == 'number' and record.scheduledStart ~= scheduledStart)
+      and type(record.adoptedScheduledStart or record.scheduledStart) == 'number'
+      and (record.adoptedScheduledStart or record.scheduledStart) ~= scheduledStart)
 end
 local function callActive(record)
   if record.state ~= 'queued' and record.state ~= 'picked_up' and record.state ~= 'unknown' then return false end
   -- Progress callbacks can precede a worker retry or a final result.
   return not record.outcome or record.outcome.status == 'unknown'
+end
+local function failedInSameRoom(owner, record, scheduledStart)
+  return record.roomId and owner.roomId == record.roomId
+    and owner.scheduledStart == scheduledStart and owner.outcome and owner.outcome.status == 'failed'
+end
+local function adoptCalendar(record, calendar)
+  record.meetingTitle = calendar.meetingTitle
+  record.calendarContext = calendar.calendarContext
+  record.adoptedScheduledStart = calendar.scheduledStart
+  local changes = {}
+  for _, field in ipairs(record.changedFields or {}) do
+    if field ~= 'calendar unavailable' then table.insert(changes, field) end
+  end
+  if #changes == 0 then
+    record.changedFields = nil
+    record.calendarChangedAt = nil
+  else
+    record.changedFields = changes
+  end
 end
 local function encodeRecord(record)
   local members = record.memberInstanceKeys
@@ -135,26 +155,26 @@ local legacyRoomOwners = cjson.decode(ARGV[5])
 local dispatches = redis.call('HVALS', KEYS[2])
 local members = {}
 for _, member in ipairs(candidate.memberInstanceKeys) do members[member] = true end
+local blocker = nil
+local roomMatch = false
 for _, raw in ipairs(dispatches) do
   local owner = cjson.decode(raw)
-  if owner.botId ~= replaces and (immediate or owner.source == 'join-now') and callActive(owner) then
-    if (candidate.roomId and owner.roomId == candidate.roomId) or legacyRoomOwners[owner.botId] then return raw end
-    for _, member in ipairs(owner.memberInstanceKeys) do
-      if members[member] then return raw end
+  if owner.botId ~= replaces and callActive(owner) then
+    local sameRoom = (candidate.roomId and owner.roomId == candidate.roomId) or legacyRoomOwners[owner.botId]
+    local overlaps = candidate.scheduledStart < owner.scheduledEnd and owner.scheduledStart < candidate.scheduledEnd
+    if immediate or owner.source == 'join-now' then
+      if sameRoom and (immediate or not overlaps) then return raw end
+      for _, member in ipairs(owner.memberInstanceKeys) do
+        if members[member] then return raw end
+      end
     end
-  end
-end
-local blocker = nil
--- A manual invitation must share any queued or unconfirmed execution in the same room.
--- The same check also prevents a later calendar tick from starting a second bot.
-if candidate.roomId then
-  for _, raw in ipairs(dispatches) do
-    local owner = cjson.decode(raw)
-    if owner.botId ~= replaces and owner.roomId == candidate.roomId and (not owner.outcome or owner.outcome.status == 'unknown')
-      and (owner.state == 'queued' or owner.state == 'picked_up' or owner.state == 'unknown')
-      and (candidate.source == 'manual' or owner.source == 'manual') then
-      blocker = owner
-      break
+    -- Immediate manual invitations can encounter any active execution in the room.
+    if sameRoom and (overlaps or candidate.source == 'manual' or owner.source == 'manual') then
+      if not blocker or owner.pushedAt < blocker.pushedAt or
+        (owner.pushedAt == blocker.pushedAt and owner.botId < blocker.botId) then
+        blocker = owner
+        roomMatch = overlaps
+      end
     end
   end
 end
@@ -180,11 +200,15 @@ if blocker then
   for _, member in ipairs(blocker.memberInstanceKeys) do membership[member] = true end
   for _, member in ipairs(candidate.memberInstanceKeys) do
     local owner = owners[member]
-    if not membership[member] and (not owner or nonblocking(owner, candidate.scheduledStart)) then
+    if not membership[member] and (not owner or nonblocking(owner, candidate.scheduledStart)
+      or (roomMatch and not candidate.source and failedInSameRoom(owner, blocker, candidate.scheduledStart))) then
       table.insert(blocker.memberInstanceKeys, member)
       table.insert(additions, member)
       membership[member] = true
     end
+  end
+  if roomMatch and not candidate.source and #additions > 0 then
+    adoptCalendar(blocker, candidate)
   end
   local encoded = encodeRecord(blocker)
   -- Other members of a failed dispatch may now belong to rescheduled jobs.
@@ -246,7 +270,9 @@ return encoded
 
 const ATTACH_SCRIPT = SCRIPT_COMMON + `
 local record = loadRecord(ARGV[2])
-if not record or record.deleting or record.source == 'join-now' or nonblocking(record) then return false end
+local calendar = ARGV[4] and cjson.decode(ARGV[4])
+if not record or record.deleting or (record.source == 'join-now' and not record.adoptedScheduledStart and not calendar)
+  or nonblocking(record) then return false end
 local members = cjson.decode(ARGV[3])
 local membership = {}
 local additions = {}
@@ -256,12 +282,15 @@ for _, member in ipairs(members) do
     local ownerId = redis.call('HGET', KEYS[3], member)
     local owner = ownerId and loadRecord(ownerId) or nil
     if ownerId and not owner then return redis.error_reply('Instance index has no dispatch record') end
-    if not owner or ownerId == record.botId or nonblocking(owner) then
+    if not owner or ownerId == record.botId or nonblocking(owner) or (calendar and failedInSameRoom(owner, record, calendar.scheduledStart)) then
       table.insert(record.memberInstanceKeys, member)
       table.insert(additions, member)
       membership[member] = true
     end
   end
+end
+if calendar and #additions > 0 then
+  adoptCalendar(record, calendar)
 end
 local encoded = encodeRecord(record)
 redis.call('HSET', KEYS[2], record.botId, encoded)
@@ -609,12 +638,13 @@ export class RedisLedger {
       ...(record.meetingTitle?.trim() ? { meetingTitle: record.meetingTitle.trim() } : {}),
       ...(record.calendarContext ? { calendarContext: record.calendarContext } : {}),
       ...(record.source ? { source: record.source } : {}),
+      ...(record.adoptedScheduledStart !== undefined ? { adoptedScheduledStart: record.adoptedScheduledStart } : {}),
       ...(link ? { roomId: link.roomId } : {}),
       ...(replacesBotId ? { replacesBotId } : {})
     };
     // Older records have no canonical room ID. Their payloads are immutable,
     // and the script still checks whether each match is active at enqueue time.
-    const legacyRoomOwners = record.source === 'join-now' && link
+    const legacyRoomOwners = link
       ? Object.fromEntries((await this.listDispatches()).filter(old =>
         !old.roomId && parseJoinLink(old.payload.url)?.roomId === link.roomId).map(old => [old.botId, true]))
       : {};
@@ -627,9 +657,9 @@ export class RedisLedger {
     return typeof raw === 'string' ? parseDispatch(raw) : null;
   }
 
-  async attachMembers(botId: string, memberKeys: string[]): Promise<boolean> {
+  async attachMembers(botId: string, memberKeys: string[], calendar?: Pick<DispatchRecord, 'meetingTitle' | 'calendarContext' | 'scheduledStart'>): Promise<boolean> {
     if (!memberKeys.every(nonempty)) throw new Error('Invalid member identity');
-    return Boolean(await this.run(ATTACH_SCRIPT, [botId, JSON.stringify([...new Set(memberKeys)])]));
+    return Boolean(await this.run(ATTACH_SCRIPT, [botId, JSON.stringify([...new Set(memberKeys)]), ...(calendar ? [JSON.stringify(calendar)] : [])]));
   }
 
   async observe(botId: string, patch: DispatchObservation): Promise<void> {
