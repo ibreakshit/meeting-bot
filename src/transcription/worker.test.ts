@@ -76,3 +76,36 @@ for (const failure of ['length', 'timeout']) test(`long correction retries prese
   assert.equal(manifest.original.revisionId, 'original');
   assert.equal(manifest.correctionState, 'ready');
 });
+
+for (const [runnerMessage, loggedMessage] of [
+  ['CrispASR Vulkan alignment returned no words', 'CrispASR Vulkan alignment returned no words'],
+  ['https://example:secret@example.com confidential transcript', 'Error details withheld'],
+]) test(`runner failure logs the step and ${loggedMessage === 'Error details withheld' ? 'withholds an unknown message' : 'retains an allowlisted message'}`, async t => {
+  const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { loadTranscriptionConfig } = await import('./config');
+  const directory = await mkdtemp(join(tmpdir(), 'transcription-diagnostics-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const runner = join(directory, 'fail.py');
+  await writeFile(runner, [
+    'import sys',
+    'print(\'MEETBOT_STEP alignment\')',
+    `print('MEETBOT_ERROR ' + ${JSON.stringify(JSON.stringify({ name: 'RuntimeError', message: runnerMessage }))})`,
+    'print("https://example:secret@example.com confidential transcript", file=sys.stderr)',
+    'sys.exit(1)',
+  ].join('\n'));
+  const log = t.mock.method(console, 'error', () => undefined);
+  const fail = t.mock.fn(async () => true);
+  const jobId = 'a'.repeat(64);
+  await processTranscriptJob({ jobId, source: { botId: 'b', recordingId: 'r', bucket: 'b', key: 'k' }, attempt: 1, requestedAt: 0, token: 'private-token', leaseExpiry: 0 }, {
+    config: { ...loadTranscriptionConfig(), python: 'python3', runner },
+    queue: { renew: async () => true, get: async () => ({}), publish: async () => true, fail },
+    storage: { downloadRecording: async () => ({ sha256: 'hash' }), readParticipantTimeline: async () => undefined },
+  } as never);
+  assert.deepEqual(fail.mock.calls[0].arguments, [jobId, 'private-token', 'original', 'Transcription failed.']);
+  assert.deepEqual(log.mock.calls.map(call => JSON.parse(call.arguments[0])), [{
+    event: 'transcription_step_failed', jobId, attempt: 1, step: 'alignment',
+    errorClass: 'RuntimeError', message: loggedMessage,
+  }]);
+});

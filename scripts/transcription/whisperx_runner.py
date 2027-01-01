@@ -166,6 +166,10 @@ def write_transcript(result, directory):
         get_writer(format_name, str(directory))(result, 'transcript.wav', options)
 
 
+def report_step(step):
+    print(f'MEETBOT_STEP {step}', flush=True)
+
+
 def transcribe(audio_path, output_directory, engine, context=None):
     output = Path(output_directory)
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -173,15 +177,19 @@ def transcribe(audio_path, output_directory, engine, context=None):
     with retained_warnings() as retained:
         hint = (context or {}).get('hint', {}).get('text', '')
         result = engine.transcribe(audio_path, initial_prompt=hint) if hint else engine.transcribe(audio_path)
+        report_step('alignment')
         try:
             result = engine.align(result, audio_path)
         except AlignmentUnavailableError as error:
             retained.append(str(error))
+        report_step('diarization')
         intervals = engine.diarize(audio_path) if result['segments'] else []
-        save_json(output / 'diarization.json', intervals)
+        report_step('speaker assignment')
         result = engine.assign(intervals, result) if intervals else result
         mapping = map_speakers(intervals, (context or {}).get('timeline', {}).get('intervals', []))
         result = named_result(result, mapping)
+        report_step('assembly')
+        save_json(output / 'diarization.json', intervals)
         save_json(output / 'transcript.json', result)
         save_json(output / 'display.json', {'language': result['language'], 'segments': display_segments(result)})
         engine.write(named_result(result, mapping, format_for_download=True), output)
@@ -252,7 +260,9 @@ class WhisperXEngine:
         self.audio = None
 
     def transcribe(self, path, initial_prompt=None):
+        report_step('decode')
         self.audio = self.load_audio(path)
+        report_step('whisper')
         options = {'beam_size': 5, 'best_of': 5}
         if initial_prompt:
             options['initial_prompt'] = initial_prompt
@@ -326,4 +336,11 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as error:
+        # Node captures this pipe and allowlists fields before writing to the journal.
+        print('MEETBOT_ERROR ' + json.dumps({
+            'name': type(error).__name__, 'message': str(error)[:1024],
+        }), flush=True)
+        raise

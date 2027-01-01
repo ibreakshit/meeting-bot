@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { access, readdir, readFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
+import { safeDiagnostic } from './diagnostics';
 import { dirname, join } from 'node:path';
 import { loadTranscriptionConfig } from './config';
 import type { TranscriptionConfig } from './config';
@@ -23,6 +25,14 @@ async function runnerEnvironment(config: TranscriptionConfig): Promise<NodeJS.Pr
     CRISPASR_CACHE_DIR: process.env.CRISPASR_CACHE_DIR || join(config.aiRoot, 'models/gguf/forced-alignment'),
     WHISPER_CPP_URL: config.whisperUrl };
 }
+const runnerSteps = new Set(['decode', 'whisper', 'alignment', 'diarization', 'speaker assignment', 'assembly']);
+
+export class WhisperStepError extends Error {
+  constructor(message: string, readonly step: string, readonly diagnostic: ReturnType<typeof safeDiagnostic>) {
+    super(message);
+  }
+}
+
 async function invoke(args: string[], signal: AbortSignal, config: TranscriptionConfig): Promise<void> {
   signal.throwIfAborted();
   const env = await runnerEnvironment(config);
@@ -31,6 +41,19 @@ async function invoke(args: string[], signal: AbortSignal, config: Transcription
       env, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe']
     });
     let diagnostics = '';
+    let step = 'whisper';
+    let diagnostic: ReturnType<typeof safeDiagnostic> | undefined;
+    createInterface({ input: child.stdout }).on('line', line => {
+      if (line.startsWith('MEETBOT_STEP ')) {
+        const candidate = line.slice('MEETBOT_STEP '.length);
+        if (runnerSteps.has(candidate)) step = candidate;
+      } else if (line.startsWith('MEETBOT_ERROR ')) {
+        try {
+          const { name, message } = JSON.parse(line.slice('MEETBOT_ERROR '.length));
+          diagnostic = safeDiagnostic(name, message);
+        } catch { /* Ignore malformed runner output. */ }
+      }
+    });
     let stopped: string | undefined;
     let escalation: NodeJS.Timeout | undefined;
     const append = (data: Buffer) => { diagnostics = (diagnostics + data.toString()).slice(-65536); };
@@ -47,13 +70,20 @@ async function invoke(args: string[], signal: AbortSignal, config: Transcription
     const timeout = setTimeout(() => stop('timeout'), config.stageTimeoutMs);
     signal.addEventListener('abort', cancel, { once: true });
     if (signal.aborted) cancel();
-    child.once('error', error => { stopped = `failed: ${error.message}`; });
-    child.once('close', code => {
+    child.once('error', error => {
+      stopped = `failed: ${error.message}`;
+      diagnostic = safeDiagnostic(error.name, error.message, (error as NodeJS.ErrnoException).code);
+    });
+    child.once('close', (code, exitSignal) => {
       clearTimeout(timeout); if (escalation) clearTimeout(escalation);
       if (stopped) kill('SIGKILL');
       signal.removeEventListener('abort', cancel);
-      if (stopped || code !== 0) reject(new Error(`WhisperX ${stopped || 'failed'} (exit ${code}): ${diagnostics}`));
-      else resolve();
+      if (stopped || code !== 0) {
+        reject(new WhisperStepError(`WhisperX ${stopped || 'failed'} (exit ${code}): ${diagnostics}`, step, diagnostic ?? {
+          errorClass: stopped === 'timeout' ? 'TimeoutError' : 'RunnerExit',
+          message: stopped === 'timeout' ? 'Runner timed out' : `Runner exited (${exitSignal ?? code})`,
+        }));
+      } else resolve();
     });
   });
 }
@@ -69,18 +99,24 @@ async function artifactPaths(outputDirectory: string) {
 async function run(input: RunnerInput, args: string[], config: TranscriptionConfig): Promise<RawTranscriptArtifacts> {
   const contextArgs = input.meetingContextPath ? ['--meeting-context', input.meetingContextPath] : [];
   await invoke([...args, ...contextArgs, '--audio', input.audioPath, '--output-dir', input.outputDirectory], input.signal, config);
-  const metadata = JSON.parse(await readFile(join(input.outputDirectory, 'result.json'), 'utf8')) as { language: string; warnings: string[] };
-  if (typeof metadata.language !== 'string' || !Array.isArray(metadata.warnings) || metadata.warnings.some(item => typeof item !== 'string')) throw new Error('Invalid WhisperX completion metadata');
-  const paths = await artifactPaths(input.outputDirectory);
-  return { ...paths, runtime: join(input.outputDirectory, 'result.json'), language: metadata.language, warnings: metadata.warnings };
+  return readArtifacts(input.outputDirectory, !!input.meetingContextPath && args[0] === 'transcribe');
+}
+
+async function readArtifacts(outputDirectory: string, includeContext: boolean): Promise<RawTranscriptArtifacts> {
+  try {
+    const metadata = JSON.parse(await readFile(join(outputDirectory, 'result.json'), 'utf8')) as { language: string; warnings: string[] };
+    if (typeof metadata.language !== 'string' || !Array.isArray(metadata.warnings) || metadata.warnings.some(item => typeof item !== 'string')) throw new Error('Invalid WhisperX completion metadata');
+    const paths = await artifactPaths(outputDirectory);
+    const meetingContext = includeContext ? join(outputDirectory, 'meeting-context.json') : undefined;
+    if (meetingContext) await access(meetingContext);
+    return { ...paths, runtime: join(outputDirectory, 'result.json'), ...(meetingContext ? { meetingContext } : {}), language: metadata.language, warnings: metadata.warnings };
+  } catch (error) {
+    const cause = error as NodeJS.ErrnoException;
+    throw new WhisperStepError(cause.message, 'assembly', safeDiagnostic(cause.name, cause.message, cause.code));
+  }
 }
 export function runWhisperX(input: RunnerInput, config = loadTranscriptionConfig()): Promise<RawTranscriptArtifacts> {
-  return run(input, ['transcribe'], config).then(async artifacts => {
-    if (!input.meetingContextPath) return artifacts;
-    const meetingContext = join(input.outputDirectory, 'meeting-context.json');
-    await access(meetingContext);
-    return { ...artifacts, meetingContext };
-  });
+  return run(input, ['transcribe'], config);
 }
 export function realignTranscript(input: RunnerInput & { correctedSegmentsPath: string; diarizationPath: string }, config = loadTranscriptionConfig()): Promise<RawTranscriptArtifacts> {
   return run(input, ['realign', '--segments', input.correctedSegmentsPath, '--diarization', input.diarizationPath], config);

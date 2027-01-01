@@ -9,7 +9,8 @@ import { CorrectionResponseTooLongError, localTokenCounter, prepareCorrectionChu
 import { formatParagraphArtifacts } from './paragraphs';
 import { validateAndApplyCorrections } from './patches';
 import { SourceConflictError } from './storage';
-import { realignTranscript, runWhisperX } from './whisperx';
+import { safeDiagnostic } from './diagnostics';
+import { realignTranscript, runWhisperX, WhisperStepError } from './whisperx';
 import type { TranscriptQueue } from './queue';
 import type { TranscriptStorage } from './storage';
 import type { ClaimedTranscriptJob, CorrectionChunk, CorrectionProposal, OriginalTranscript } from './types';
@@ -41,6 +42,7 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
     void queue.renew(claim.jobId, claim.token).then(owned => { if (!owned) cancellation.abort(); }, () => cancellation.abort()).finally(() => { renewing = false; });
   }, 30000);
   const directory = await mkdtemp(join(tmpdir(), 'meeting-transcript-'));
+  let step = 'job state';
   let stage: 'original' | 'correction' = 'original';
   const publish = async (update: Parameters<TranscriptQueue['publish']>[2]) => {
     signal.throwIfAborted();
@@ -54,11 +56,13 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
     }
     if (manifest.original) stage = 'correction';
     const audioPath = join(directory, 'recording');
+    step = 'download';
     const fingerprint = await storage.downloadRecording(claim.source, audioPath, signal);
     if (manifest.fingerprint && manifest.fingerprint.sha256 !== fingerprint.sha256) throw new SourceConflictError('Recording content changed');
     let original;
     if (manifest.original) original = await (deps.restoreOriginal || storage.restoreArtifacts.bind(storage))(manifest.original, join(directory, 'original'), signal);
     else {
+      step = 'meeting context';
       await publish({ originalState: 'running' });
       const timeline = await storage.readParticipantTimeline(claim.source, signal);
       const calendar = claim.source.calendarContext;
@@ -67,12 +71,17 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
         const hint = await buildMeetingHint(calendar, timeline?.names || [], config.gemmaUrl, signal);
         await writeFile(meetingContextPath, JSON.stringify({ hint, timeline }), { mode: 0o600 });
       }
+      step = 'whisper';
       original = await (deps.whisperx || runWhisperX)({ audioPath, outputDirectory: join(directory, 'original'), signal, meetingContextPath }, config);
+      step = 'paragraph breaks';
       await formatParagraphArtifacts(original, config.gemmaUrl, signal);
+      step = 'upload';
       const pointer = await storage.uploadArtifacts(claim.jobId, randomUUID(), original, 'original', undefined, undefined, signal);
+      step = 'publication';
       await publish({ original: pointer, fingerprint, originalState: 'ready', warnings: original.warnings });
     }
     stage = 'correction';
+    step = 'correction';
     stageTimeout.refresh();
     if (!config.correctionEnabled) {
       await queue.finish(claim.jobId, claim.token, { correctionState: 'skipped', warnings: [...original.warnings, 'Automatic correction awaits model quality validation.'] }); return;
@@ -117,12 +126,26 @@ export async function processTranscriptJob(claim: ClaimedTranscriptJob, deps: Wo
     let artifacts = original;
     if (corrected.applied.length) artifacts = await (deps.realign || realignTranscript)({ audioPath, correctedSegmentsPath: segmentsPath, diarizationPath: original.diarization, outputDirectory: join(directory, 'corrected'), signal, meetingContextPath: original.meetingContext }, config);
     else artifacts = { ...original, display: segmentsPath };
-    if (corrected.applied.length) await formatParagraphArtifacts(artifacts, config.gemmaUrl, signal);
+    if (corrected.applied.length) {
+      step = 'paragraph breaks';
+      await formatParagraphArtifacts(artifacts, config.gemmaUrl, signal);
+    }
+    step = 'upload';
     const revision = await storage.uploadArtifacts(claim.jobId, randomUUID(), artifacts, 'corrected', source.sourceHash, auditPath, signal);
+    step = 'publication';
     await publish({ latestCorrection: revision, correctionState: 'ready', warnings: [...new Set([...original.warnings, ...artifacts.warnings])] });
     await queue.finish(claim.jobId, claim.token);
   } catch (error) {
     if (signal.aborted && !timedOut) return;
+    const cause = error instanceof Error ? error as NodeJS.ErrnoException : undefined;
+    const diagnostic = error instanceof WhisperStepError ? error.diagnostic : safeDiagnostic(cause?.name, cause?.message, cause?.code);
+    console.error(JSON.stringify({
+      event: 'transcription_step_failed',
+      jobId: /^[a-f0-9]{64}$/.test(claim.jobId) ? claim.jobId : undefined,
+      attempt: Number.isSafeInteger(claim.attempt) ? claim.attempt : undefined,
+      step: error instanceof WhisperStepError ? error.step : step,
+      ...diagnostic,
+    }));
     const transient = !(error instanceof SourceConflictError) && /ECONN|ENOTFOUND|ETIMEDOUT|fetch failed|service unavailable|SlowDown|503|502|timeout|timed out/i.test(error instanceof Error ? error.message : '');
     if (transient && claim.attempt < 3) {
       await queue.finish(claim.jobId, claim.token, { [stage === 'original' ? 'originalState' : 'correctionState']: stage === 'original' ? 'queued' : 'pending', nextAttemptAt: (deps.now || Date.now)() + (claim.attempt === 1 ? 5000 : 30000) });
