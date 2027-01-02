@@ -11,7 +11,7 @@ class RunnerTests(unittest.TestCase):
         result = {'segments': segments if segments is not None else [
             {'text': 'hello', 'start': 0, 'end': 1, 'words': [{'word': 'hello'}]}], 'language': 'en'}
         return Mock(transcribe=Mock(return_value=result),
-                    align=Mock(side_effect=lambda result, audio: result),
+                    align=Mock(side_effect=lambda result, audio, **kwargs: result),
                     diarize=Mock(return_value=[{'start': 0, 'end': 1, 'speaker': 'SPEAKER_00'}]),
                     assign=Mock(side_effect=lambda intervals, result: result),
                     write=Mock())
@@ -89,7 +89,7 @@ class DiagnosticTests(unittest.TestCase):
     def test_printed_and_logged_cpu_fallback_are_retained(self):
         import logging
         engine = RunnerTests().engine()
-        def align(result, audio):
+        def align(result, audio, **kwargs):
             print('GPU FALLBACK WARNING: forced alignment using CPU backend')
             logging.getLogger('whisperx').warning('GPU FALLBACK WARNING: speech activity using CPU backend')
             return result
@@ -285,3 +285,59 @@ class RelabelTranscriptTests(unittest.TestCase):
                     self.assertEqual(outcome['status'], expected)
             self.assertEqual(list(Path(directory).iterdir()), [])
             engine.write.assert_not_called()
+
+
+class EmptyWordAlignmentTests(unittest.TestCase):
+    def test_original_keeps_unaligned_segments_and_correction_stays_strict(self):
+        from whisperx_runner import WhisperXEngine, realign, write_transcript
+        from unittest.mock import patch
+
+        result = {'language': 'en', 'segments': [
+            {'text': text, 'start': i, 'end': i + 1}
+            for i, text in enumerate(['first', '...', '?!', 'last'])
+        ]}
+        failure = 'CrispASR Vulkan alignment returned no words'
+
+        def align(segments, model, metadata, audio, device):
+            aligned, words = [], []
+            for segment in segments:
+                if segment['text'] in ('...', '?!'):
+                    raise RuntimeError(failure)
+                word = {'word': segment['text'], 'start': segment['start'] + .25, 'end': segment['end']}
+                aligned.append({**segment, 'words': [word]})
+                words.append(word)
+            return {'segments': aligned, 'word_segments': words}
+
+        engine = WhisperXEngine.__new__(WhisperXEngine)
+        engine.audio = object()
+        engine.transcribe = Mock(return_value=result)
+        model = Mock()
+        engine.load_align_model = Mock(return_value=(model, {'type': 'crispasr'}))
+        engine.align_function = align
+        engine.diarize = Mock(return_value=[{'start': 0, 'end': 4, 'speaker': 'SPEAKER_00'}])
+        engine.assign = lambda intervals, aligned: {**aligned, 'segments': [
+            {**segment, 'speaker': 'SPEAKER_00'} for segment in aligned['segments']]}
+        engine.write = write_transcript
+        writer = Mock()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            'sys.modules', {'whisperx.utils': Mock(get_writer=Mock(return_value=writer))}
+        ):
+            root = Path(directory)
+            transcribe('audio.wav', root, engine)
+            segments = json.loads((root / 'display.json').read_text())['segments']
+            for index in (1, 2):
+                segment = segments[index]
+                self.assertEqual({key: segment[key] for key in ('text', 'start', 'end')}, result['segments'][index])
+                self.assertEqual(segment['words'], [])
+                self.assertEqual(segment['speaker'], 'SPEAKER_00')
+                self.assertEqual(writer.call_args.args[0]['segments'][index]['words'], [{'word': segment['text']}])
+            self.assertEqual([segments[i]['words'][0]['start'] for i in (0, 3)], [.25, 3.25])
+            metadata = json.loads((root / 'result.json').read_text())
+            self.assertEqual(metadata['warnings'], ['Word alignment returned no words for 2 segments; Whisper segment timings retained.'])
+            model.close.assert_called_once()
+
+            corrected = {'language': 'en', 'segments': [{'id': 's1', **result['segments'][1]}]}
+            (root / 'corrected.json').write_text(json.dumps(corrected))
+            with self.assertRaisesRegex(RuntimeError, failure):
+                realign('audio.wav', root / 'corrected.json', root / 'diarization.json', root / 'out', engine)
+            self.assertFalse((root / 'out/result.json').exists())

@@ -162,8 +162,15 @@ def relabel_transcript(native, display, intervals, context, timeline, output, wr
 def write_transcript(result, directory):
     from whisperx.utils import get_writer
     options = {'max_line_width': None, 'max_line_count': None, 'highlight_words': False}
-    for format_name in ('txt', 'srt', 'vtt'):
-        get_writer(format_name, str(directory))(result, 'transcript.wav', options)
+    get_writer('txt', str(directory))(result, 'transcript.wav', options)
+    # The subtitle writers skip empty word lists. An untimed cue payload
+    # uses the segment's timestamps without adding a word to the transcript.
+    subtitles = {**result, 'segments': [
+        {**segment, 'words': [{'word': segment['text']}]} if segment.get('words') == [] and segment['text'].strip()
+        else segment for segment in result['segments']
+    ]}
+    for format_name in ('srt', 'vtt'):
+        get_writer(format_name, str(directory))(subtitles, 'transcript.wav', options)
 
 
 def report_step(step):
@@ -179,7 +186,7 @@ def transcribe(audio_path, output_directory, engine, context=None):
         result = engine.transcribe(audio_path, initial_prompt=hint) if hint else engine.transcribe(audio_path)
         report_step('alignment')
         try:
-            result = engine.align(result, audio_path)
+            result = engine.align(result, audio_path, fallback_warnings=retained)
         except AlignmentUnavailableError as error:
             retained.append(str(error))
         report_step('diarization')
@@ -272,7 +279,7 @@ class WhisperXEngine:
                                 local_files_only=True)
         return model.transcribe(self.audio, batch_size=8)
 
-    def align(self, result, path):
+    def align(self, result, path, fallback_warnings=None):
         if not result['segments']:
             return copy.deepcopy(result)
         if self.audio is None:
@@ -283,8 +290,31 @@ class WhisperXEngine:
             raise AlignmentUnavailableError(
                 f"Word alignment unavailable for {result['language']}; cached language assets unsupported or missing. Original ASR segment timing only."
             ) from error
+        unaligned_count = 0
+
+        def align_segments(segments):
+            nonlocal unaligned_count
+            try:
+                return self.align_function(segments, model, metadata, self.audio, device='vulkan')
+            except RuntimeError as error:
+                if (fallback_warnings is None or metadata.get('type') != 'crispasr'
+                        or str(error) != 'CrispASR Vulkan alignment returned no words'):
+                    raise
+                if len(segments) == 1:
+                    unaligned_count += 1
+                    return {'segments': [{**segments[0], 'words': []}], 'word_segments': []}
+            # The backend aborts the whole batch. Bisect only failed batches
+            # to recover the good segments using the same loaded model.
+            middle = len(segments) // 2
+            first = align_segments(segments[:middle])
+            second = align_segments(segments[middle:])
+            return {key: first[key] + second[key] for key in ('segments', 'word_segments')}
+
         try:
-            aligned = self.align_function(result['segments'], model, metadata, self.audio, device='vulkan')
+            aligned = align_segments(result['segments'])
+            if unaligned_count:
+                fallback_warnings.append(
+                    f'Word alignment returned no words for {unaligned_count} segments; Whisper segment timings retained.')
             aligned['language'] = result['language']
             return aligned
         finally:
