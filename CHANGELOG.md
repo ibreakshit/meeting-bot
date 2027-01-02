@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Allow operators to retry eligible jobs with a failed original transcription and no saved original.
 - Record transcription failure steps and allowlisted error details in the worker journal.
 - Add paragraph breaks to long transcript turns in the dashboard and downloads, with an idle-queue command to reformat published revisions.
 - Read upcoming meetings, history, details, and transcripts over MCP using revocable API keys created in Accounts.

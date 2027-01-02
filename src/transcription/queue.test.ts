@@ -236,3 +236,39 @@ test('worker HTTP API authenticates a dedicated key and fences concurrent and ex
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
 });
+
+test('operator retries only an unleased failed original without saved artifacts', async () => {
+  await ledger.addRecording(payload);
+  const jobId = transcriptJobId(source);
+  const retry = () => execFileSync(process.execPath, [
+    '-r', 'ts-node/register', 'src/transcription/index.ts', 'retry', '--job-id', jobId, '--stage', 'original',
+  ], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, TRANSCRIPTION_REDIS_URL: client.options?.url, REDIS_QUEUE_NAME: config.queueName, S3_BUCKET_NAME: source.bucket },
+  }).trim();
+
+  assert.throws(retry, /Original retry unavailable/);
+  const first = await queue.claim('first'); assert.ok(first);
+  assert.equal(await queue.publish(jobId, first.token, { originalState: 'failed' }), true);
+  assert.throws(retry, /Original retry unavailable/);
+  assert.equal(await queue.fail(jobId, first.token, 'original', 'Transcription failed.'), true);
+  const dispatches = await ledger.listDispatches();
+  const failed = await queue.get(jobId);
+  assert.equal(retry(), 'Original retry queued');
+  assert.throws(retry, /Original retry unavailable/);
+  const queued = await queue.get(jobId);
+  assert.equal(queued?.originalState, 'queued');
+  assert.equal(queued?.correctionState, 'pending');
+  assert.equal(queued?.error, undefined);
+  assert.equal(queued?.attempt, 0);
+  assert.deepEqual(queued?.source, failed?.source);
+  assert.equal(queued?.requestedAt, failed?.requestedAt);
+  assert.deepEqual(await ledger.listDispatches(), dispatches);
+  const next = await queue.claim('next'); assert.ok(next);
+  assert.equal(next.jobId, jobId);
+  const original = { revisionId: 'r', sourceHash: 'hash', warnings: [], keys: {}, hashes: {} } as never;
+  assert.equal(await queue.finish(jobId, next.token, { original, originalState: 'failed' }), true);
+  assert.throws(retry, /Original retry unavailable/);
+  assert.deepEqual((await queue.get(jobId))?.original, original);
+  assert.equal(await queue.claim('other'), null);
+});

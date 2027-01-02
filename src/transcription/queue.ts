@@ -223,20 +223,28 @@ export class TranscriptQueue {
     // Browser-facing errors are deliberately supplied as safe stage summaries.
     return this.finish(jobId, token, { [stage === 'original' ? 'originalState' : 'correctionState']: 'failed', ...(stage === 'original' ? { correctionState: 'skipped' as const } : {}), error });
   }
-  async retryCorrection(jobId: string): Promise<boolean> {
+  async retryOriginal(jobId: string): Promise<boolean> { return this.retry(jobId, 'original'); }
+  async retryCorrection(jobId: string): Promise<boolean> { return this.retry(jobId, 'correction'); }
+  private async retry(jobId: string, stage: 'original' | 'correction'): Promise<boolean> {
     return Boolean(await this.run(COMMON + `
 local raw = redis.call('HGET', KEYS[1], ARGV[2])
 if not raw then return false end
 local job = cjson.decode(raw)
-if not job.original or not eligible(job.source) then return false end
-if tonumber(redis.call('ZSCORE', KEYS[3], ARGV[2]) or '0') > now then return false end
+if not eligible(job.source) then return false end
+local lease = redis.call('ZSCORE', KEYS[3], ARGV[2])
+if ARGV[3] == 'original' then
+  if job.original or job.originalState ~= 'failed' or lease then return false end
+  job.originalState = 'queued'
+else
+  if not job.original or tonumber(lease or '0') > now then return false end
+end
 job.correctionState = 'pending'; job.attempt = 0; job.nextAttemptAt = nil; job.error = nil
 redis.call('HSET', KEYS[1], ARGV[2], cjson.encode(job))
 redis.call('LREM', KEYS[2], 0, ARGV[2])
 redis.call('RPUSH', KEYS[2], ARGV[2])
 redis.call('ZREM', KEYS[3], ARGV[2]); redis.call('HDEL', KEYS[4], ARGV[2])
 return true
-`, [jobId]));
+`, [jobId, stage]));
   }
   async isIdle(): Promise<boolean> {
     return Boolean(await this.client.eval('return redis.call(\'LLEN\', KEYS[1]) == 0 and redis.call(\'ZCARD\', KEYS[2]) == 0', { keys: [this.keys[1], this.keys[2]], arguments: [] }));
