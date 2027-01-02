@@ -50,6 +50,10 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
         const manifest = await queue.get(args[2]);
         console.log(JSON.stringify(manifest ? { jobId: manifest.jobId, originalRevision: manifest.original?.revisionId, originalState: manifest.originalState, correctionState: manifest.correctionState, attempt: manifest.attempt, warnings: manifest.warnings, error: manifest.error } : null)); return;
       }
+      if (/^retry --job-id [a-f0-9]{64} --stage original$/.test(args.join(' '))) {
+        if (!await queue.retryOriginal(args[2])) throw new RelabelError('Original retry unavailable: job is not an eligible failed original without a lease or saved original');
+        console.log('Original retry queued'); return;
+      }
       if (args.join(' ').match(/^retry --job-id [a-f0-9]{64} --stage correction$/)) {
         if (!await queue.retryCorrection(args[2])) throw new Error('Correction retry unavailable: missing original, source conflict or active worker');
         console.log('Correction retry queued'); return;
@@ -88,7 +92,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
         console.log(JSON.stringify(await relabelTranscript(args[2], args[4], { queue, storage: storage(), signal: abort.signal }, args[6])));
         return;
       }
-      throw new RelabelError('Usage: transcription [status --job-id ID | retry --job-id ID --stage correction | format-all | relabel --job-id ID --revision REV [--format-only] [--rollback-to REV] [--rollback-corrected-to REV]]');
+      throw new RelabelError('Usage: transcription [status --job-id ID | retry --job-id ID --stage original|correction | format-all | relabel --job-id ID --revision REV [--format-only] [--rollback-to REV] [--rollback-corrected-to REV]]');
     }
     const workerStorage = storage();
     const ownerId = randomUUID();

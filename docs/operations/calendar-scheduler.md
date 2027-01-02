@@ -197,6 +197,8 @@ TRANSCRIPTION_REDIS_URL=redis://127.0.0.1:6379 S3_BUCKET_NAME=recordings \
   npm run transcription:status -- --job-id ID
 TRANSCRIPTION_REDIS_URL=redis://127.0.0.1:6379 S3_BUCKET_NAME=recordings \
   npm run transcription:retry -- --job-id ID --stage correction
+TRANSCRIPTION_REDIS_URL=redis://127.0.0.1:6379 S3_BUCKET_NAME=recordings \
+  npm run transcription:retry -- --job-id ID --stage original
 ```
 
 With the uvm operator environment loaded, run a label-only revision during an idle queue window. Use the current original revision shown by the status command.
@@ -221,6 +223,8 @@ node dist/transcription/index.js relabel --job-id ID --revision CURRENT_ORIGINAL
 Save the per-job JSON output privately. For rollback include only the previous revision options for versions that changed. Re-run `format-all` during another idle window for jobs skipped while the queue was busy.
 
 Long transcripts use bounded correction chunks with a shared meeting summary. All source sections are summarized before correction, and bounded reductions combine them so later topics can inform earlier chunks. Summaries are context hints; edits still require exact original text and owned source ranges. An overlong or timed-out correction chunk is split further without replaying completed chunks; unchanged patches are rejected. Summary references and requests are retained in the private correction audit. `TRANSCRIPTION_CORRECTION_INPUT_TOKENS` defaults to 3072 input tokens per request, and `TRANSCRIPTION_CORRECTION_REQUEST_TIMEOUT_SECONDS` defaults to 360.
+
+Original-stage retry queues the same failed job with a fresh attempt budget. The job must still point to an eligible recording and have neither a saved original nor a lease. It uses the existing recording and leaves the meeting dispatch intact.
 
 Correction-only retry starts from the immutable original and creates a new revision. Active ownership prevents concurrent retries. SIGTERM cancels the process group; expired ownership makes interrupted jobs reclaimable after 120 seconds. Transient service/storage failures persist retries at 5 and 30 seconds, for three attempts total.
 
